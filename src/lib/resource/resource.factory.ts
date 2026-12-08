@@ -16,7 +16,7 @@ import {
   Tree,
   url,
 } from '@angular-devkit/schematics';
-import { NodePackageInstallTask } from '@angular-devkit/schematics/tasks/index.js';
+import { NodePackageInstallTask } from '@angular-devkit/schematics/tasks';
 import pluralize from 'pluralize';
 import {
   DeclarationOptions,
