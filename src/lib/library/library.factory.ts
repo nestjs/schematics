@@ -17,7 +17,11 @@ import {
 } from '@angular-devkit/schematics';
 import { parse, stringify } from 'comment-json';
 import { formatFiles } from '../../utils/format-files.rule.js';
-import { addRspackDependencies } from '../../utils/rspack-dependencies.rule.js';
+import { JSONFile } from '../../utils/json-file.util.js';
+import {
+  addRspackDependencies,
+  usesRspackBuilder,
+} from '../../utils/rspack-dependencies.rule.js';
 import {
   createModuleNameMapper,
   findNestCliConfigPath,
@@ -55,6 +59,7 @@ export function main(options: LibraryOptions): Rule {
     updatePackageJson(options),
     updateJestEndToEnd(options),
     updateTsConfig(options.name, options.prefix!, options.path!),
+    widenRootDir,
     (tree) => {
       (options as any).isEsm = isEsmProject(tree);
       return tree;
@@ -279,6 +284,30 @@ function updateTsConfig(
       },
     );
   };
+}
+
+/**
+ * A standard project roots its build at the source folder, so the type check
+ * rejects the library, which lies outside of it. Rspack writes the same bundle
+ * whatever the root is; `tsc` and `swc` would move the entry file.
+ */
+function widenRootDir(host: Tree): void {
+  if (!usesRspackBuilder(host)) {
+    return;
+  }
+  for (const path of ['tsconfig.json', 'tsconfig.build.json']) {
+    if (!host.exists(path)) {
+      continue;
+    }
+    const tsconfig = new JSONFile(host, path);
+    const rootDir = tsconfig.get(['compilerOptions', 'rootDir']);
+    if (
+      typeof rootDir === 'string' &&
+      normalize(rootDir) === DEFAULT_PATH_NAME
+    ) {
+      tsconfig.modify(['compilerOptions', 'rootDir'], '.');
+    }
+  }
 }
 
 function addLibraryToCliOptions(

@@ -242,6 +242,15 @@ describe('Generated monorepo compiles', () => {
       expect(result.diagnostics).toEqual([]);
     });
 
+    it('should resolve a library alias from a standard project', async () => {
+      const dir = materialize(await addLibrary(await app(type), 'shared'));
+      importSharedFrom(dir, 'src');
+
+      const result = compile(dir, 'tsconfig.build.json');
+
+      expect(result.diagnostics).toEqual([]);
+    });
+
     it('should build a library on its own', async () => {
       const dir = await workspace(type);
 
@@ -390,6 +399,17 @@ describe('Generated monorepo compiles', () => {
 
       expect(jsOutputs(compile(dir, 'tsconfig.spec.json'))).toEqual([]);
     });
+  });
+
+  it('should resolve a library alias from a minimal project', async () => {
+    const options = { name: '', type: 'esm', minimal: true };
+    const tree = await runner.runSchematic('application', options);
+    const dir = materialize(await addLibrary(tree, 'shared'));
+    importSharedFrom(dir, 'src');
+
+    const result = compile(dir, 'tsconfig.json');
+
+    expect(result.diagnostics).toEqual([]);
   });
 
   describe('start:prod', () => {
