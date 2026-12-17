@@ -69,6 +69,9 @@ export const NEST_V12_COMPANION_PACKAGES: Record<string, string> = {
 /** Packages that are not tied to a NestJS major. */
 const VERSION_AGNOSTIC_PACKAGES = ['@nestjs/mau', '@nestjs/observe'];
 
+const THROTTLER = '@nestjs/throttler';
+const THROTTLER_FOR_NEST_V12 = '^6.6.0';
+
 const TYPESCRIPT_V6 = '^6.0.0';
 const MIN_NODE_ENGINE = '>=20.19.0';
 
@@ -108,6 +111,8 @@ export function updateNestDependencies(
       report.change(`Updated NestJS packages: ${updated.join(', ')}`);
     }
 
+    updateThrottler(tree, report);
+
     const unknown = findUnknownNestPackages(tree);
     if (unknown.length > 0) {
       report.warn(
@@ -134,6 +139,31 @@ export function updateNestDependencies(
     updateNodeEngine(tree, report);
     return tree;
   };
+}
+
+/**
+ * `@nestjs/throttler` has its own majors, and 6.6.0 is the first release whose
+ * peers accept NestJS 12. A lockfile holds on to an older 6.x that the range
+ * still allows, and npm then fails to install. Majors before 6 come with
+ * breaking changes of their own, so they are left to the user to review.
+ */
+function updateThrottler(tree: Tree, report: UpgradeReport): void {
+  const throttler = getPackageJsonDependency(tree, THROTTLER);
+  if (!throttler || parseMajor(throttler.version) !== 6) {
+    return;
+  }
+  const [, minor] = parseMajorMinor(throttler.version) ?? [6, 0];
+  if (minor >= 6) {
+    return;
+  }
+  addPackageJsonDependency(tree, {
+    ...throttler,
+    version: THROTTLER_FOR_NEST_V12,
+    overwrite: true,
+  });
+  report.change(
+    `Updated "${THROTTLER}" from "${throttler.version}" to "${THROTTLER_FOR_NEST_V12}" (first release supporting NestJS 12)`,
+  );
 }
 
 /**
@@ -172,7 +202,12 @@ function findUnknownNestPackages(tree: Tree): string[] {
   const packageJson = readPackageJson(tree) ?? {};
   const unknown = new Set<string>();
   for (const type of ALL_DEPENDENCY_TYPES) {
-    for (const name of Object.keys(packageJson[type] ?? {})) {
+    for (const [name, version] of Object.entries<string>(
+      packageJson[type] ?? {},
+    )) {
+      if (name === THROTTLER && (parseMajor(version) ?? 0) >= 6) {
+        continue;
+      }
       if (
         name.startsWith('@nestjs/') &&
         !(name in NEST_V12_PACKAGES) &&
