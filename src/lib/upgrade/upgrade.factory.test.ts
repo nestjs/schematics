@@ -209,6 +209,51 @@ describe('Upgrade Factory', () => {
       expect(untouched).not.toContain('@nestjs/terminus');
     });
 
+    it.each([
+      ['^6.5.0', '^6.6.0'],
+      ['6.4.0', '^6.6.0'],
+      ['^6', '^6.6.0'],
+      ['^6.8.0', '^6.8.0'],
+    ])(
+      'should give @nestjs/throttler %s a range that accepts v12 peers',
+      async (version, expected) => {
+        const { pkg, untouched } = await upgradeThrottler(version);
+
+        expect(pkg.dependencies['@nestjs/throttler']).toBe(expected);
+        expect(untouched).toBeUndefined();
+      },
+    );
+
+    it('should leave an older major of @nestjs/throttler for review', async () => {
+      const { pkg, untouched } = await upgradeThrottler('^5.2.0');
+
+      expect(pkg.dependencies['@nestjs/throttler']).toBe('^5.2.0');
+      expect(untouched).toContain('@nestjs/throttler');
+    });
+
+    async function upgradeThrottler(version: string) {
+      const messages: string[] = [];
+      const subscription = runner.logger.subscribe((entry) =>
+        messages.push(entry.message),
+      );
+      const tree = await run(
+        createProject({
+          'package.json': packageJson({
+            dependencies: {
+              '@nestjs/common': '^11.0.1',
+              '@nestjs/core': '^11.0.1',
+              '@nestjs/throttler': version,
+            },
+          }),
+        }),
+      );
+      subscription.unsubscribe();
+      return {
+        pkg: readJson(tree, '/package.json'),
+        untouched: messages.find((m) => m.includes('left untouched')),
+      };
+    }
+
     it('should not add packages that are not installed', async () => {
       const tree = await run(createProject());
       const pkg = readJson(tree, '/package.json');
