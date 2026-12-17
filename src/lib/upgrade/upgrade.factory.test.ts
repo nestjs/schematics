@@ -444,6 +444,101 @@ export const config = GraphQLModule.forRoot({
     });
   });
 
+  describe('fastify', () => {
+    async function upgradeFastify(
+      dependencies: Record<string, string>,
+      files: Record<string, string> = {},
+    ) {
+      const messages: string[] = [];
+      const subscription = runner.logger.subscribe((entry) =>
+        messages.push(entry.message),
+      );
+      const tree = await run(
+        createProject({
+          'package.json': packageJson({
+            dependencies: { '@nestjs/core': '^11.0.1', ...dependencies },
+          }),
+          ...files,
+        }),
+      );
+      subscription.unsubscribe();
+      return {
+        dependencies: readJson(tree, '/package.json').dependencies,
+        actions: messages.filter((message) => message.includes('➜ /src/')),
+      };
+    }
+
+    it.each([
+      ['@fastify/multipart', '^9.0.3', '^10.1.0'],
+      ['@fastify/multipart', '10.0.0', '^10.1.0'],
+      ['@fastify/multipart', '^10.1.8', '^10.1.8'],
+      ['@fastify/static', '^8.2.0', '^10.1.10'],
+      ['@fastify/static', '10.1.3', '^10.1.10'],
+      ['@fastify/static', '10.1.12', '10.1.12'],
+      ['@fastify/static', '^11.0.0', '^11.0.0'],
+      ['@fastify/static', 'latest', 'latest'],
+    ])(
+      'should give %s %s a range that platform-fastify v12 accepts',
+      async (name, version, expected) => {
+        const { dependencies } = await upgradeFastify({
+          '@nestjs/platform-fastify': '^11.0.1',
+          [name]: version,
+        });
+
+        expect(dependencies[name]).toBe(expected);
+      },
+    );
+
+    it('should leave the plugins alone without the Nest adapter', async () => {
+      const { dependencies } = await upgradeFastify({
+        '@fastify/multipart': '^9.0.3',
+      });
+
+      expect(dependencies['@fastify/multipart']).toBe('^9.0.3');
+    });
+
+    const USAGES = {
+      'src/static.ts': `app.useStaticAssets({
+  root,
+  setHeaders: (res) => res.setHeader('Cache-Control', 'no-store'),
+});
+`,
+      'src/upload.ts': `export const save = (req) => req.saveRequestFiles();
+`,
+      'src/proxy.ts': `export const copy = (res, headers) => res.setHeaders(headers);
+`,
+    };
+
+    it('should report the files that use an API changed in v10', async () => {
+      const { actions } = await upgradeFastify(
+        {
+          '@nestjs/platform-fastify': '^11.0.1',
+          '@fastify/multipart': '^9.0.3',
+          '@fastify/static': '^9.0.0',
+        },
+        USAGES,
+      );
+
+      expect(actions).toEqual([
+        expect.stringContaining('/src/static.ts: "setHeaders"'),
+        expect.stringContaining('/src/upload.ts: "saveRequestFiles()"'),
+      ]);
+    });
+
+    it('should not report projects that already use v10', async () => {
+      const { actions } = await upgradeFastify(
+        {
+          '@nestjs/platform-fastify': '^11.2.0',
+          '@fastify/multipart': '10.0.0',
+          '@fastify/static': '10.1.3',
+        },
+        USAGES,
+      );
+
+      expect(actions).toEqual([]);
+    });
+  });
+
   describe('nats', () => {
     it('should replace nats with @nats-io/transport-node and rewrite imports', async () => {
       const tree = await run(

@@ -13,6 +13,7 @@ import {
   installDependencies,
   updateNestDependencies,
 } from './steps/dependencies.step.js';
+import { migrateFastify } from './steps/fastify.step.js';
 import { migrateGraphql } from './steps/graphql.step.js';
 import { migrateNats } from './steps/nats.step.js';
 import { setupObserve } from './steps/observe.step.js';
@@ -43,6 +44,7 @@ export function main(options: UpgradeOptions): Rule {
     updateNestDependencies(options, report),
     migrateTestRunner(report),
     migrateCliConfig(report),
+    migrateFastify(report),
     migrateGraphql(report),
     migrateNats(report),
     migrateConfigModule(report),
