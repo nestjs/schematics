@@ -254,6 +254,46 @@ describe('Upgrade Factory', () => {
       };
     }
 
+    it.each([
+      ['@swc/cli', '^0.6.0', '^0.8.0'],
+      ['@swc/cli', '0.7.10', '^0.8.0'],
+      ['@swc/cli', '^0.8.1', '^0.8.1'],
+      ['@swc/cli', 'latest', 'latest'],
+      ['@swc/core', '1.15.8', '^1.15.18'],
+      ['@swc/core', '^1.16.0', '^1.16.0'],
+      ['ts-loader', '9.5.2', '^9.5.4'],
+      ['ts-loader', '^10.0.0', '^10.0.0'],
+    ])(
+      'should give %s %s a range that @nestjs/cli v12 accepts',
+      async (name, version, expected) => {
+        const tree = await run(
+          createProject({
+            'package.json': packageJson({
+              devDependencies: { '@nestjs/cli': '^11.0.0', [name]: version },
+            }),
+          }),
+        );
+
+        expect(readJson(tree, '/package.json').devDependencies[name]).toBe(
+          expected,
+        );
+      },
+    );
+
+    it('should leave the build tools alone without the local CLI', async () => {
+      const tree = await run(
+        createProject({
+          'package.json': packageJson({
+            devDependencies: { '@swc/cli': '^0.6.0' },
+          }),
+        }),
+      );
+
+      expect(readJson(tree, '/package.json').devDependencies['@swc/cli']).toBe(
+        '^0.6.0',
+      );
+    });
+
     it('should not add packages that are not installed', async () => {
       const tree = await run(createProject());
       const pkg = readJson(tree, '/package.json');

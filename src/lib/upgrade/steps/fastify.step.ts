@@ -6,6 +6,7 @@ import {
 import {
   collectSourceFiles,
   getSourceRoots,
+  isOlder,
   parseMajor,
   UpgradeReport,
 } from '../upgrade.utils.js';
@@ -81,12 +82,4 @@ function raisePlugin(
     `Updated "${name}" from "${plugin.version}" to "${range}" (required by @nestjs/platform-fastify v12)`,
   );
   return major < 10;
-}
-
-function isOlder(range: string, required: string): boolean {
-  const numbers = (value: string) => (value.match(/\d+/g) ?? []).map(Number);
-  const current = numbers(range);
-  const minimum = numbers(required);
-  const index = minimum.findIndex((part, i) => part !== (current[i] ?? 0));
-  return index !== -1 && (current[index] ?? 0) < minimum[index];
 }
