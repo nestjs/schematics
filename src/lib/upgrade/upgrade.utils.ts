@@ -115,6 +115,18 @@ export function parseMajorMinor(
   return match ? [Number(match[1]), Number(match[2])] : null;
 }
 
+/**
+ * Whether a range starts below another one (`^0.6.0` and `^0.8.0`, or the
+ * pinned `10.1.3` and `^10.1.10`).
+ */
+export function isOlder(range: string, required: string): boolean {
+  const numbers = (value: string) => (value.match(/\d+/g) ?? []).map(Number);
+  const current = numbers(range);
+  const minimum = numbers(required);
+  const index = minimum.findIndex((part, i) => part !== (current[i] ?? 0));
+  return index !== -1 && (current[index] ?? 0) < minimum[index];
+}
+
 export function parseVersion(version: string): number[] {
   const match = /(\d+)\.(\d+)\.(\d+)/.exec(version);
   return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : [];

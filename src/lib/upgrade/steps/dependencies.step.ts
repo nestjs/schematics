@@ -9,6 +9,7 @@ import {
 import type { UpgradeOptions } from '../upgrade.schema.js';
 import { JSONFile } from '../../../utils/json-file.util.js';
 import {
+  isOlder,
   parseMajor,
   parseMajorMinor,
   readPackageJson,
@@ -72,6 +73,13 @@ const VERSION_AGNOSTIC_PACKAGES = ['@nestjs/mau', '@nestjs/observe'];
 const THROTTLER = '@nestjs/throttler';
 const THROTTLER_FOR_NEST_V12 = '^6.6.0';
 
+// Optional peers of `@nestjs/cli` v12 that v11 projects list themselves
+const CLI_V12_PEERS: Record<string, string> = {
+  '@swc/cli': '^0.8.0',
+  '@swc/core': '^1.15.18',
+  'ts-loader': '^9.5.4',
+};
+
 const TYPESCRIPT_V6 = '^6.0.0';
 const MIN_NODE_ENGINE = '>=20.19.0';
 
@@ -112,6 +120,7 @@ export function updateNestDependencies(
     }
 
     updateThrottler(tree, report);
+    updateCliPeers(tree, report);
 
     const unknown = findUnknownNestPackages(tree);
     if (unknown.length > 0) {
@@ -164,6 +173,30 @@ function updateThrottler(tree: Tree, report: UpgradeReport): void {
   report.change(
     `Updated "${THROTTLER}" from "${throttler.version}" to "${THROTTLER_FOR_NEST_V12}" (first release supporting NestJS 12)`,
   );
+}
+
+/**
+ * npm does not install `@nestjs/cli` v12 next to a build tool older than its
+ * peers accept, e.g. the `@swc/cli@^0.6.0` that `nest new` used to add.
+ */
+function updateCliPeers(tree: Tree, report: UpgradeReport): void {
+  if (!getPackageJsonDependency(tree, '@nestjs/cli')) {
+    return;
+  }
+  for (const [name, version] of Object.entries(CLI_V12_PEERS)) {
+    const dependency = getPackageJsonDependency(tree, name);
+    if (
+      !dependency ||
+      parseMajor(dependency.version) === null ||
+      !isOlder(dependency.version, version)
+    ) {
+      continue;
+    }
+    addPackageJsonDependency(tree, { ...dependency, version, overwrite: true });
+    report.change(
+      `Updated "${name}" from "${dependency.version}" to "${version}" (required by @nestjs/cli v12)`,
+    );
+  }
 }
 
 /**
