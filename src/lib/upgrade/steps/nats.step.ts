@@ -1,5 +1,4 @@
 import { Rule, Tree } from '@angular-devkit/schematics';
-import { isImportDeclaration, isStringLiteral } from 'typescript';
 import {
   addPackageJsonDependency,
   getPackageJsonDependency,
@@ -9,7 +8,7 @@ import {
   applyEdits,
   collectSourceFiles,
   getSourceRoots,
-  parseSource,
+  parseOrReport,
   quoteOf,
   removePackageJsonDependency,
   TextEdit,
@@ -41,18 +40,17 @@ export function migrateNats(report: UpgradeReport): Rule {
         continue;
       }
       const usesTransport = /Transport\.NATS\b/.test(content);
-      const source = parseSource(path, content);
+      const source = parseOrReport(path, content, report);
       const edits: TextEdit[] = [];
-      for (const statement of source.statements) {
+      for (const statement of source?.program.body ?? []) {
         if (
-          isImportDeclaration(statement) &&
-          isStringLiteral(statement.moduleSpecifier) &&
-          statement.moduleSpecifier.text === 'nats'
+          statement.type === 'ImportDeclaration' &&
+          statement.source.value === 'nats'
         ) {
-          const quote = quoteOf(statement.moduleSpecifier, source);
+          const quote = quoteOf(statement.source, content);
           edits.push({
-            start: statement.moduleSpecifier.getStart(source),
-            end: statement.moduleSpecifier.getEnd(),
+            start: statement.source.start!,
+            end: statement.source.end!,
             text: `${quote}${NATS_CORE_PACKAGE}${quote}`,
           });
         }

@@ -57,6 +57,8 @@
   "dependencies": {
     "@angular-devkit/core": "22.3.0",
     "@angular-devkit/schematics": "22.3.0",
+    "@babel/parser": "^8.1.9",
+    "@babel/types": "^8.1.8",
     "comment-json": "5.0.0",
     "jsonc-parser": "3.3.1",
     "pluralize": "8.0.0"
@@ -79,8 +81,7 @@
     "vitest": "5.1.2"
   },
   "peerDependencies": {
-    "prettier": "^3.0.0",
-    "typescript": "^6.0.0"
+    "prettier": "^3.0.0"
   },
   "peerDependenciesMeta": {
     "prettier": {

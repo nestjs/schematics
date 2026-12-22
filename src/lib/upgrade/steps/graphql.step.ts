@@ -1,24 +1,22 @@
 import { Rule, Tree } from '@angular-devkit/schematics';
 import {
-  isObjectLiteralExpression,
-  isPropertyAssignment,
-  SyntaxKind,
-} from 'typescript';
-import {
   addPackageJsonDependency,
   getPackageJsonDependency,
   NodeDependencyType,
 } from '../../../utils/dependencies.utils.js';
 import {
+  forEachDescendant,
+  getPropertyName,
+  getText,
+} from '../../../utils/source-file.js';
+import {
   applyEdits,
   collectSourceFiles,
   findProperty,
-  forEachDescendant,
-  getPropertyName,
   getSourceRoots,
   importsAnyOf,
   parseMajor,
-  parseSource,
+  parseOrReport,
   quoteOf,
   removePackageJsonDependency,
   removePropertyEdit,
@@ -52,41 +50,37 @@ export function migrateGraphql(report: UpgradeReport): Rule {
       if (!/@nestjs\/(graphql|apollo|mercurius)/.test(content)) {
         continue;
       }
-      const source = parseSource(path, content);
-      if (!importsAnyOf(source, GRAPHQL_MODULES)) {
+      const source = parseOrReport(path, content, report);
+      if (!source || !importsAnyOf(source, GRAPHQL_MODULES)) {
         continue;
       }
       const edits: TextEdit[] = [];
-      forEachDescendant(source, (node) => {
-        if (!isObjectLiteralExpression(node)) {
+      forEachDescendant(source.program, (node) => {
+        if (node.type !== 'ObjectExpression') {
           return;
         }
         for (const property of node.properties) {
-          if (!isPropertyAssignment(property)) {
+          if (property.type !== 'ObjectProperty' || property.shorthand) {
             continue;
           }
           const name = getPropertyName(property);
           if (name === 'playground') {
-            const kind = property.initializer.kind;
-            const isBoolean =
-              kind === SyntaxKind.TrueKeyword ||
-              kind === SyntaxKind.FalseKeyword;
-            if (!isBoolean) {
+            if (property.value.type !== 'BooleanLiteral') {
               report.action(
                 `${path}: "playground" is set to a non-boolean value. GraphQL Playground was removed in @nestjs/graphql v14 — replace it with "graphiql" (a boolean or a GraphiQL options object).`,
               );
               continue;
             }
-            const value = property.initializer.getText(source);
+            const value = getText(property.value, content);
             if (findProperty(node, 'graphiql')) {
-              edits.push(removePropertyEdit(content, property));
+              edits.push(removePropertyEdit(content, source, property));
               report.change(
                 `${path}: removed the deprecated "playground: ${value}" option ("graphiql" is already configured)`,
               );
             } else {
               edits.push({
-                start: property.name.getStart(source),
-                end: property.name.getEnd(),
+                start: property.key.start!,
+                end: property.key.end!,
                 text: 'graphiql',
               });
               report.change(
@@ -96,15 +90,15 @@ export function migrateGraphql(report: UpgradeReport): Rule {
           } else if (name === 'subscriptions-transport-ws') {
             subscriptionsMigrated = true;
             if (findProperty(node, 'graphql-ws')) {
-              edits.push(removePropertyEdit(content, property));
+              edits.push(removePropertyEdit(content, source, property));
               report.change(
                 `${path}: removed the "subscriptions-transport-ws" subscriptions transport ("graphql-ws" is already configured)`,
               );
             } else {
-              const quote = quoteOf(property.name, source);
+              const quote = quoteOf(property.key, content);
               edits.push({
-                start: property.name.getStart(source),
-                end: property.name.getEnd(),
+                start: property.key.start!,
+                end: property.key.end!,
                 text: `${quote}graphql-ws${quote}`,
               });
               report.change(

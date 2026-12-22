@@ -1,17 +1,6 @@
 import { dirname, join, normalize, Path } from '@angular-devkit/core';
 import { Rule, Tree } from '@angular-devkit/schematics';
-import {
-  CallExpression,
-  ImportDeclaration,
-  isCallExpression,
-  isIdentifier,
-  isImportDeclaration,
-  isNamedImports,
-  isObjectLiteralExpression,
-  isPropertyAccessExpression,
-  isStringLiteral,
-  SourceFile,
-} from 'typescript';
+import type { CallExpression, ImportDeclaration } from '@babel/types';
 import {
   addPackageJsonDependency,
   getPackageJsonDependency,
@@ -19,10 +8,14 @@ import {
 } from '../../../utils/dependencies.utils.js';
 import { MetadataManager } from '../../../utils/metadata.manager.js';
 import {
+  forEachDescendant,
+  getFullStart,
+  parseSource,
+  type SourceFile,
+} from '../../../utils/source-file.js';
+import {
   applyEdits,
   findProperty,
-  forEachDescendant,
-  parseSource,
   quoteOf,
   readNestCliConfig,
   readPackageJson,
@@ -74,7 +67,14 @@ export function setupObserve(report: UpgradeReport): Rule {
       );
     }
     for (const target of targets) {
-      wireApplication(tree, target, report);
+      try {
+        wireApplication(tree, target, report);
+      } catch (error) {
+        // Such as a syntax error, which must not stop the whole upgrade.
+        report.action(
+          `${(error as Error).message} — wire up @nestjs/observe manually following ${OBSERVE_DOCS}#readme.`,
+        );
+      }
     }
 
     report.action(
@@ -138,16 +138,13 @@ function wireApplication(
     return;
   }
   const rootModuleArgument = createCall.arguments[0];
-  if (!isIdentifier(rootModuleArgument)) {
+  if (rootModuleArgument.type !== 'Identifier') {
     manual(`Could not determine the root module in "${mainPath}"`);
     return;
   }
-  const rootModuleName = rootModuleArgument.text;
+  const rootModuleName = rootModuleArgument.name;
   const moduleImport = findImportOf(mainSource, rootModuleName);
-  const specifier =
-    moduleImport && isStringLiteral(moduleImport.moduleSpecifier)
-      ? moduleImport.moduleSpecifier.text
-      : undefined;
+  const specifier = moduleImport?.source.value;
   if (!moduleImport || !specifier || !specifier.startsWith('.')) {
     manual(`Could not locate the file declaring "${rootModuleName}"`);
     return;
@@ -193,16 +190,17 @@ function wireApplication(
 
 function findNestFactoryCreate(source: SourceFile): CallExpression | undefined {
   let found: CallExpression | undefined;
-  forEachDescendant(source, (node) => {
-    if (found || !isCallExpression(node)) {
+  forEachDescendant(source.program, (node) => {
+    if (found || node.type !== 'CallExpression') {
       return;
     }
-    const callee = node.expression;
+    const { callee } = node;
     if (
-      isPropertyAccessExpression(callee) &&
-      isIdentifier(callee.expression) &&
-      callee.expression.text === 'NestFactory' &&
-      callee.name.text === 'create'
+      callee.type === 'MemberExpression' &&
+      callee.object.type === 'Identifier' &&
+      callee.object.name === 'NestFactory' &&
+      callee.property.type === 'Identifier' &&
+      callee.property.name === 'create'
     ) {
       found = node;
     }
@@ -214,20 +212,15 @@ function findImportOf(
   source: SourceFile,
   identifier: string,
 ): ImportDeclaration | undefined {
-  return source.statements.find((statement): statement is ImportDeclaration => {
-    if (!isImportDeclaration(statement) || !statement.importClause) {
-      return false;
-    }
-    const { name, namedBindings } = statement.importClause;
-    if (name?.text === identifier) {
-      return true;
-    }
-    return (
-      !!namedBindings &&
-      isNamedImports(namedBindings) &&
-      namedBindings.elements.some((element) => element.name.text === identifier)
-    );
-  });
+  return source.program.body.find(
+    (statement): statement is ImportDeclaration =>
+      statement.type === 'ImportDeclaration' &&
+      statement.specifiers.some(
+        (specifier) =>
+          specifier.type !== 'ImportNamespaceSpecifier' &&
+          specifier.local.name === identifier,
+      ),
+  );
 }
 
 function resolveModulePath(
@@ -258,17 +251,19 @@ function wireRootModule(
   serviceId: string,
 ): string | undefined {
   const source = parseSource(path, content);
-  const imports = source.statements.filter(isImportDeclaration);
+  const imports = source.program.body.filter(
+    (statement) => statement.type === 'ImportDeclaration',
+  );
   const lastImport = imports[imports.length - 1];
-  const quote = lastImport ? quoteOf(lastImport.moduleSpecifier, source) : "'";
+  const quote = lastImport ? quoteOf(lastImport.source, content) : "'";
   const declaration =
     `import { createObserveModule } from ${quote}${OBSERVE_PACKAGE}${quote};\n\n` +
     'export const { ObserveModule, ObserveInstrument } = createObserveModule();';
   const withDeclaration = lastImport
     ? applyEdits(content, [
         {
-          start: lastImport.getEnd(),
-          end: lastImport.getEnd(),
+          start: lastImport.end!,
+          end: lastImport.end!,
           text: `\n${declaration}`,
         },
       ])
@@ -291,7 +286,7 @@ function wireRootModule(
       `imports: [\n    ${symbol},\n  ]`,
     );
   }
-  return new MetadataManager(withDeclaration).insert('imports', symbol);
+  return new MetadataManager(withDeclaration, path).insert('imports', symbol);
 }
 
 function wireMain(
@@ -304,41 +299,30 @@ function wireMain(
 ): string {
   const edits: TextEdit[] = [];
 
-  const namedBindings = moduleImport.importClause?.namedBindings;
-  const alreadyImported =
-    !!namedBindings &&
-    isNamedImports(namedBindings) &&
-    namedBindings.elements.some(
-      (element) => element.name.text === 'ObserveInstrument',
-    );
+  const namedImports = moduleImport.specifiers.filter(
+    (specifier) => specifier.type === 'ImportSpecifier',
+  );
+  const alreadyImported = namedImports.some(
+    (specifier) => specifier.local.name === 'ObserveInstrument',
+  );
   if (!alreadyImported) {
-    if (
-      namedBindings &&
-      isNamedImports(namedBindings) &&
-      namedBindings.elements.length > 0
-    ) {
-      const last = namedBindings.elements[namedBindings.elements.length - 1];
-      edits.push({
-        start: last.getEnd(),
-        end: last.getEnd(),
-        text: ', ObserveInstrument',
-      });
+    if (namedImports.length > 0) {
+      const { end } = namedImports[namedImports.length - 1];
+      edits.push({ start: end!, end: end!, text: ', ObserveInstrument' });
     } else {
-      const quote = quoteOf(moduleImport.moduleSpecifier, source);
-      const specifier = isStringLiteral(moduleImport.moduleSpecifier)
-        ? moduleImport.moduleSpecifier.text
-        : '';
+      const { end, source: specifier } = moduleImport;
+      const quote = quoteOf(specifier, content);
       edits.push({
-        start: moduleImport.getEnd(),
-        end: moduleImport.getEnd(),
-        text: `\nimport { ObserveInstrument } from ${quote}${specifier}${quote};`,
+        start: end!,
+        end: end!,
+        text: `\nimport { ObserveInstrument } from ${quote}${specifier.value}${quote};`,
       });
     }
   }
 
   const args = createCall.arguments;
   const lastArgument = args[args.length - 1];
-  if (args.length >= 2 && isObjectLiteralExpression(lastArgument)) {
+  if (args.length >= 2 && lastArgument.type === 'ObjectExpression') {
     if (findProperty(lastArgument, 'instrument')) {
       report.note(
         `${path}: NestFactory.create() already receives an "instrument" option.`,
@@ -347,26 +331,26 @@ function wireMain(
     }
     if (lastArgument.properties.length === 0) {
       edits.push({
-        start: lastArgument.getStart(source),
-        end: lastArgument.getEnd(),
+        start: lastArgument.start!,
+        end: lastArgument.end!,
         text: '{ instrument: ObserveInstrument }',
       });
     } else {
       const lastProperty =
         lastArgument.properties[lastArgument.properties.length - 1];
-      const separator = (lastProperty
-        .getFullText(source)
+      const separator = (content
+        .slice(getFullStart(lastProperty, source, content), lastProperty.end!)
         .match(/^\r?\n\s*/) || [' '])[0];
       edits.push({
-        start: lastProperty.getEnd(),
-        end: lastProperty.getEnd(),
+        start: lastProperty.end!,
+        end: lastProperty.end!,
         text: `,${separator}instrument: ObserveInstrument`,
       });
     }
   } else {
     edits.push({
-      start: lastArgument.getEnd(),
-      end: lastArgument.getEnd(),
+      start: lastArgument.end!,
+      end: lastArgument.end!,
       text: ', {\n    instrument: ObserveInstrument,\n  }',
     });
   }
