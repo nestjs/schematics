@@ -55,8 +55,8 @@
   },
   "homepage": "https://github.com/nestjs/schematics#readme",
   "dependencies": {
-    "@angular-devkit/core": "22.3.0",
-    "@angular-devkit/schematics": "22.3.0",
+    "@angular-devkit/core": "22.3.2",
+    "@angular-devkit/schematics": "22.3.2",
     "@babel/parser": "^8.1.9",
     "@babel/types": "^8.1.8",
     "comment-json": "5.0.0",
