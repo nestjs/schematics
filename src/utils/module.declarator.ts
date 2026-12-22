@@ -39,9 +39,9 @@ export class ModuleDeclarator {
    */
   public declare(content: string, options: DeclarationOptions): string {
     options = this.computeSymbol(options);
-    content = this.imports.declare(content, options);
+    // The metadata comes first, as it needs a file that can be parsed.
     content = this.metadata.declare(content, options);
-    return content;
+    return this.imports.declare(content, options);
   }
 
   /**

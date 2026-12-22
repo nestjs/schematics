@@ -1,19 +1,4 @@
 import { SchematicContext, Tree } from '@angular-devkit/schematics';
-import type {
-  Node,
-  ObjectLiteralElementLike,
-  ObjectLiteralExpression,
-  ScriptTarget,
-  SourceFile,
-} from 'typescript';
-import {
-  createSourceFile,
-  forEachChild,
-  isIdentifier,
-  isImportDeclaration,
-  isNoSubstitutionTemplateLiteral,
-  isStringLiteral,
-} from 'typescript';
 import { JSONFile } from '../../utils/json-file.util.js';
 import {
   findNestCliConfigPath,
@@ -23,6 +8,16 @@ import {
   getPackageJsonDependency,
   NodeDependencyType,
 } from '../../utils/dependencies.utils.js';
+import {
+  getFullStart,
+  getPropertyName,
+  getText,
+  parseSource,
+  type Node,
+  type ObjectElement,
+  type ObjectExpression,
+  type SourceFile,
+} from '../../utils/source-file.js';
 
 // Re-exported so existing `upgrade.utils.js` consumers keep working.
 export { findNestCliConfigPath, readJsonFile };
@@ -224,52 +219,41 @@ export function collectSourceFiles(tree: Tree, roots: string[]): string[] {
   return [...files].sort();
 }
 
-export function parseSource(path: string, content: string): SourceFile {
-  // Use 99 (ScriptTarget.Latest) to avoid runtime ScriptTarget enum export dependency
-  return createSourceFile(path, content, 99 as ScriptTarget, true);
-}
-
-export function forEachDescendant(
-  node: Node,
-  visitor: (node: Node) => void,
-): void {
-  visitor(node);
-  forEachChild(node, (child) => forEachDescendant(child, visitor));
+/**
+ * Parses a source file, or asks the user to migrate it by hand when it has a
+ * syntax error.
+ */
+export function parseOrReport(
+  path: string,
+  content: string,
+  report: UpgradeReport,
+): SourceFile | undefined {
+  try {
+    return parseSource(path, content);
+  } catch (error) {
+    const message = `${(error as Error).message}. Fix the file and review it against the migration guide, as it was not migrated.`;
+    if (!report.actions.includes(message)) {
+      report.action(message);
+    }
+    return undefined;
+  }
 }
 
 /**
  * Returns `true` when the source file imports from any of the given modules.
  */
 export function importsAnyOf(source: SourceFile, modules: string[]): boolean {
-  return source.statements.some(
+  return source.program.body.some(
     (statement) =>
-      isImportDeclaration(statement) &&
-      isStringLiteral(statement.moduleSpecifier) &&
-      modules.includes(statement.moduleSpecifier.text),
+      statement.type === 'ImportDeclaration' &&
+      modules.includes(statement.source.value),
   );
 }
 
-export function getPropertyName(
-  property: ObjectLiteralElementLike,
-): string | undefined {
-  const name = property.name;
-  if (!name) {
-    return undefined;
-  }
-  if (
-    isIdentifier(name) ||
-    isStringLiteral(name) ||
-    isNoSubstitutionTemplateLiteral(name)
-  ) {
-    return name.text;
-  }
-  return undefined;
-}
-
 export function findProperty(
-  literal: ObjectLiteralExpression,
+  literal: ObjectExpression,
   name: string,
-): ObjectLiteralElementLike | undefined {
+): ObjectElement | undefined {
   return literal.properties.find(
     (property) => getPropertyName(property) === name,
   );
@@ -281,17 +265,18 @@ export function findProperty(
  */
 export function removePropertyEdit(
   content: string,
-  property: ObjectLiteralElementLike,
+  source: SourceFile,
+  property: ObjectElement,
 ): TextEdit {
-  const start = property.getFullStart();
-  let end = property.getEnd();
+  const start = getFullStart(property, source, content);
+  let end = property.end!;
   while (end < content.length && /\s/.test(content[end])) {
     end++;
   }
   if (content[end] === ',') {
     end++;
   } else {
-    end = property.getEnd();
+    end = property.end!;
   }
   return { start, end, text: '' };
 }
@@ -311,7 +296,6 @@ export function applyEdits(content: string, edits: TextEdit[]): string {
 /**
  * Returns the quote character used by a string literal node (defaults to `'`).
  */
-export function quoteOf(node: Node, source: SourceFile): string {
-  const text = node.getText(source);
-  return text.startsWith('"') ? '"' : "'";
+export function quoteOf(node: Node, content: string): string {
+  return getText(node, content).startsWith('"') ? '"' : "'";
 }

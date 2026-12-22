@@ -1,18 +1,17 @@
 import { Rule, Tree } from '@angular-devkit/schematics';
-import { isObjectLiteralExpression, isPropertyAssignment } from 'typescript';
 import {
   addPackageJsonDependency,
   getPackageJsonDependency,
 } from '../../../utils/dependencies.utils.js';
+import { forEachDescendant, getText } from '../../../utils/source-file.js';
 import {
   applyEdits,
   collectSourceFiles,
   findProperty,
-  forEachDescendant,
   getSourceRoots,
   importsAnyOf,
   parseMajor,
-  parseSource,
+  parseOrReport,
   TextEdit,
   UpgradeReport,
 } from '../upgrade.utils.js';
@@ -39,21 +38,21 @@ export function migrateConfigModule(report: UpgradeReport): Rule {
       ) {
         continue;
       }
-      const source = parseSource(path, content);
-      if (!importsAnyOf(source, ['@nestjs/config'])) {
+      const source = parseOrReport(path, content, report);
+      if (!source || !importsAnyOf(source, ['@nestjs/config'])) {
         continue;
       }
       const edits: TextEdit[] = [];
-      forEachDescendant(source, (node) => {
-        if (!isObjectLiteralExpression(node)) {
+      forEachDescendant(source.program, (node) => {
+        if (node.type !== 'ObjectExpression') {
           return;
         }
         const property = findProperty(node, 'validationOptions');
-        if (!property || !isPropertyAssignment(property)) {
+        if (property?.type !== 'ObjectProperty' || property.shorthand) {
           return;
         }
-        const initializer = property.initializer;
-        if (!isObjectLiteralExpression(initializer)) {
+        const initializer = property.value;
+        if (initializer.type !== 'ObjectExpression') {
           report.action(
             `${path}: "validationOptions" is not an inline object, so it could not be migrated automatically. Library-specific settings (e.g. Joi's "allowUnknown"/"abortEarly") must now be nested under "validationOptions.libraryOptions".`,
           );
@@ -66,9 +65,9 @@ export function migrateConfigModule(report: UpgradeReport): Rule {
           return;
         }
         edits.push({
-          start: initializer.getStart(source),
-          end: initializer.getEnd(),
-          text: `{ libraryOptions: ${initializer.getText(source)} }`,
+          start: initializer.start!,
+          end: initializer.end!,
+          text: `{ libraryOptions: ${getText(initializer, content)} }`,
         });
         report.change(
           `${path}: moved "validationOptions" settings under "validationOptions.libraryOptions"`,

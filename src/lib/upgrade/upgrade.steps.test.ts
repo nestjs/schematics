@@ -522,6 +522,50 @@ describe('Upgrade Factory (additional steps)', () => {
     });
   });
 
+  describe('syntax errors', () => {
+    const broken = `import { ConfigModule } from '@nestjs/config';
+import { headers } from 'nats';
+import { GraphQLModule } from '@nestjs/graphql';
+const options = { validationOptions: { playground: true };
+`;
+
+    it('should migrate the other files and report the broken one once', async () => {
+      const tree = await run(
+        createProject({
+          'package.json': packageJson({
+            dependencies: {
+              '@nestjs/common': '^11.0.1',
+              '@nestjs/core': '^11.0.1',
+              '@nestjs/config': '^4.0.0',
+              '@nestjs/graphql': '^13.0.0',
+              '@nestjs/microservices': '^11.0.1',
+              nats: '^2.0.0',
+            },
+          }),
+          'src/broken.ts': broken,
+          'src/nats.ts': `import { headers } from 'nats';\n`,
+        }),
+      );
+      expect(read(tree, '/src/broken.ts')).toBe(broken);
+      expect(read(tree, '/src/nats.ts')).toContain('@nats-io/nats-core');
+      expect(output().split('Could not parse "/src/broken.ts"')).toHaveLength(
+        2,
+      );
+    });
+
+    it('should leave the setup of observe to the user', async () => {
+      const module = `@Module({ imports: [A] providers: [] })\nexport class AppModule {}\n`;
+      const tree = await run(createProject({ 'src/app.module.ts': module }), {
+        observe: true,
+      });
+      expect(read(tree, '/src/app.module.ts')).toBe(module);
+      expect(read(tree, '/src/main.ts')).toBe(MAIN);
+      expect(output()).toMatch(
+        /Could not parse "src\/app\.module\.ts".+ — wire up @nestjs\/observe manually/,
+      );
+    });
+  });
+
   describe('observe (monorepo)', () => {
     it('should wire every application project with its name as serviceId', async () => {
       const main = (

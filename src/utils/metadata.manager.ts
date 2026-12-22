@@ -1,20 +1,14 @@
 import {
-  ArrayLiteralExpression,
-  CallExpression,
-  createSourceFile,
-  Decorator,
-  Expression,
-  Identifier,
-  Node,
-  NodeArray,
-  ObjectLiteralElement,
-  ObjectLiteralExpression,
-  PropertyAssignment,
-  ShorthandPropertyAssignment,
-  SourceFile,
-  SyntaxKind,
-} from 'typescript';
-import type { ScriptTarget } from 'typescript';
+  forEachDescendant,
+  getFullStart,
+  getPropertyName,
+  getText,
+  parseSource,
+  type Node,
+  type ObjectElement,
+  type ObjectExpression,
+  type SourceFile,
+} from './source-file.js';
 import { DeclarationOptions } from './module.declarator.js';
 
 /**
@@ -25,7 +19,14 @@ import { DeclarationOptions } from './module.declarator.js';
  * properties.
  */
 export class MetadataManager {
-  constructor(private content: string) {}
+  /**
+   * @param content - The content of the module file.
+   * @param path - The path of the module file, for error messages.
+   */
+  constructor(
+    private content: string,
+    private path = 'module',
+  ) {}
 
   /**
    * Inserts a new metadata entry into the `@Module` decorator.
@@ -40,11 +41,7 @@ export class MetadataManager {
     symbol: string,
     staticOptions?: DeclarationOptions['staticOptions'],
   ): string | undefined {
-    const source: SourceFile = createSourceFile(
-      'filename.ts',
-      this.content,
-      4 as ScriptTarget, // ScriptTarget.ES2017
-    );
+    const source = parseSource(this.path, this.content);
     const moduleDecoratorNode = this.findFirstDecoratorMetadata(
       source,
       'Module',
@@ -53,24 +50,10 @@ export class MetadataManager {
     if (!moduleDecoratorNode) {
       return;
     }
-    const matchingProperties: ObjectLiteralElement[] =
-      moduleDecoratorNode.properties
-        .filter(
-          (prop) =>
-            prop.kind === SyntaxKind.PropertyAssignment ||
-            prop.kind === SyntaxKind.ShorthandPropertyAssignment,
-        )
-        .filter((prop: PropertyAssignment | ShorthandPropertyAssignment) => {
-          const name = prop.name;
-          switch (name.kind) {
-            case SyntaxKind.Identifier:
-              return name.getText(source) === metadata;
-            case SyntaxKind.StringLiteral:
-              return name.text === metadata;
-            default:
-              return false;
-          }
-        });
+    const matchingProperties = moduleDecoratorNode.properties.filter(
+      (prop) =>
+        prop.type === 'ObjectProperty' && getPropertyName(prop) === metadata,
+    );
 
     symbol = this.mergeSymbolAndExpr(symbol, staticOptions);
     const addBlankLinesIfDynamic = () => {
@@ -109,52 +92,28 @@ export class MetadataManager {
    *
    * @param source - The source file to search.
    * @param identifier - The identifier to match.
-   * @returns The first matching `ObjectLiteralExpression` or undefined.
+   * @returns The first matching `ObjectExpression` or undefined.
    */
   private findFirstDecoratorMetadata(
     source: SourceFile,
     identifier: string,
-  ): ObjectLiteralExpression | undefined {
-    for (const node of this.getSourceNodes(source)) {
-      const isDecoratorFactoryNode =
-        node.kind === SyntaxKind.Decorator &&
-        (node as Decorator).expression.kind === SyntaxKind.CallExpression;
-      if (!isDecoratorFactoryNode) continue;
-
-      const expr = (node as Decorator).expression as CallExpression;
-
-      const isExpectedExpression =
-        expr.arguments[0]?.kind === SyntaxKind.ObjectLiteralExpression;
-      if (!isExpectedExpression) continue;
-
-      if (expr.expression.kind === SyntaxKind.Identifier) {
-        const escapedText = (expr.expression as Identifier).escapedText;
-        const isTargetIdentifier = escapedText
-          ? escapedText.toLowerCase() === identifier.toLowerCase()
-          : true;
-        if (isTargetIdentifier) {
-          return expr.arguments[0] as ObjectLiteralExpression;
-        }
+  ): ObjectExpression | undefined {
+    let found: ObjectExpression | undefined;
+    forEachDescendant(source.program, (node) => {
+      if (found || node.type !== 'Decorator') {
+        return;
       }
-    }
-  }
-
-  /**
-   * Returns an array of all nodes in the source file.
-   */
-  private getSourceNodes(sourceFile: SourceFile): Node[] {
-    const nodes: Node[] = [sourceFile];
-    const result: Node[] = [];
-    while (nodes.length > 0) {
-      const node = nodes.shift();
-      if (node) {
-        result.push(node);
-        if (node.getChildCount(sourceFile) >= 0) {
-          nodes.unshift(...node.getChildren(sourceFile));
-        }
+      const { expression } = node;
+      if (
+        expression.type === 'CallExpression' &&
+        expression.callee.type === 'Identifier' &&
+        expression.callee.name.toLowerCase() === identifier.toLowerCase() &&
+        expression.arguments[0]?.type === 'ObjectExpression'
+      ) {
+        found = expression.arguments[0];
       }
-    }
-    return result;
+    });
+    return found;
   }
 
   /**
@@ -167,11 +126,11 @@ export class MetadataManager {
    * @returns The new content string.
    */
   private insertMetadataToEmptyModuleDecorator(
-    expr: ObjectLiteralExpression,
+    expr: ObjectExpression,
     metadata: string,
     symbol: string,
   ): string {
-    const position = expr.getEnd() - 1;
+    const position = expr.end! - 1;
     const toInsert = `  ${metadata}: [${symbol}]`;
     return this.content.split('').reduce((content, char, index) => {
       if (index === position) {
@@ -193,14 +152,17 @@ export class MetadataManager {
    * @returns The new content string.
    */
   private insertNewMetadataToDecorator(
-    expr: ObjectLiteralExpression,
+    expr: ObjectExpression,
     source: SourceFile,
     metadata: string,
     symbol: string,
   ): string {
     const node = expr.properties[expr.properties.length - 1];
-    const position = node.getEnd();
-    const text = node.getFullText(source);
+    const position = node.end!;
+    const text = this.content.slice(
+      getFullStart(node, source, this.content),
+      position,
+    );
     const matches = text.match(/^\r?\n\s*/);
     let toInsert: string;
     if (matches) {
@@ -229,44 +191,38 @@ export class MetadataManager {
    */
   private insertSymbolToMetadata(
     source: SourceFile,
-    matchingProperties: ObjectLiteralElement[],
+    matchingProperties: ObjectElement[],
     symbol: string,
     staticOptions?: DeclarationOptions['staticOptions'],
   ): string {
-    if (matchingProperties[0].kind === SyntaxKind.ShorthandPropertyAssignment) {
-      // the metadata is a shorthand property, there is no array to insert into
+    const [property] = matchingProperties;
+    if (
+      property.type !== 'ObjectProperty' ||
+      property.value.type !== 'ArrayExpression'
+    ) {
+      // a shorthand property, or a function/constant rather than an array:
+      // there is nothing to insert into
       return this.content;
     }
-    const assignment = matchingProperties[0] as PropertyAssignment;
-    let node: Node | NodeArray<Expression>;
-    const arrLiteral = assignment.initializer as ArrayLiteralExpression;
-    if (!arrLiteral.elements) {
-      // "imports" is not an array but rather function/constant
+    const elements = property.value.elements.filter(
+      (element): element is NonNullable<typeof element> => element !== null,
+    );
+    if (elements.some((node) => getText(node, this.content) === symbol)) {
       return this.content;
-    }
-    if (arrLiteral.elements.length === 0) {
-      node = arrLiteral;
-    } else {
-      node = arrLiteral.elements;
-    }
-    if (Array.isArray(node)) {
-      const nodeArray = node as unknown as Node[];
-      const symbolsArray = nodeArray.map((childNode) =>
-        childNode.getText(source),
-      );
-      if (symbolsArray.includes(symbol)) {
-        return this.content;
-      }
-      node = node[node.length - 1];
     }
     let toInsert: string;
-    let position = (node as Node).getEnd();
+    let position: number;
 
-    if ((node as Node).kind === SyntaxKind.ArrayLiteralExpression) {
-      position--;
+    if (elements.length === 0) {
+      position = property.value.end! - 1;
       toInsert = staticOptions ? this.addBlankLines(symbol) : `${symbol}`;
     } else {
-      const text = (node as Node).getFullText(source);
+      const node: Node = elements[elements.length - 1];
+      position = node.end!;
+      const text = this.content.slice(
+        getFullStart(node, source, this.content),
+        position,
+      );
       const itemSeparator = (text.match(/^\r?\n(\r?)\s+/) ||
         text.match(/^\r?\n/) ||
         ' ')[0];

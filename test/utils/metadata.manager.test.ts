@@ -388,4 +388,27 @@ describe('Metadata Manager', () => {
     );
     expect(manager.insert(metadata, symbol)).toEqual(undefined);
   });
+  it('should insert a symbol next to commented elements', () => {
+    const content =
+      '@Module({\n' +
+      '  // the modules\n' +
+      '  imports: [\n' +
+      '    FooModule, // foo\n' +
+      '    BarModule, // bar\n' +
+      '  ],\n' +
+      '})\n' +
+      'export class AppModule {}\n';
+    expect(new MetadataManager(content).insert('imports', 'BazModule')).toEqual(
+      content.replace('BarModule,', 'BarModule, BazModule,')
+    );
+  });
+  it('should name the module when it has a syntax error', () => {
+    const manager = new MetadataManager(
+      '@Module({ imports: [A] providers: [] })\nexport class FooModule {}\n',
+      '/src/foo.module.ts'
+    );
+    expect(() => manager.insert('imports', 'BarModule')).toThrow(
+      'Could not parse "/src/foo.module.ts": Unexpected token, expected "," (1:23)'
+    );
+  });
 });
