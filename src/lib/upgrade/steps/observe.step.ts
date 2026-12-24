@@ -132,7 +132,16 @@ function wireApplication(
 
   const mainContent = tree.read(mainPath)!.toString('utf-8');
   const mainSource = parseSource(mainPath, mainContent);
-  const createCall = findNestFactoryCreate(mainSource);
+  const createCalls = findNestFactoryCreateCalls(mainSource);
+  if (createCalls.length > 1) {
+    // Such as a setup app created when the database is not configured: the
+    // first call is not necessarily the app that serves requests.
+    manual(
+      `Found more than one "NestFactory.create(...)" call in "${mainPath}"`,
+    );
+    return;
+  }
+  const [createCall] = createCalls;
   if (!createCall || createCall.arguments.length === 0) {
     manual(`Could not find a "NestFactory.create(...)" call in "${mainPath}"`);
     return;
@@ -188,10 +197,10 @@ function wireApplication(
   }
 }
 
-function findNestFactoryCreate(source: SourceFile): CallExpression | undefined {
-  let found: CallExpression | undefined;
+function findNestFactoryCreateCalls(source: SourceFile): CallExpression[] {
+  const found: CallExpression[] = [];
   forEachDescendant(source.program, (node) => {
-    if (found || node.type !== 'CallExpression') {
+    if (node.type !== 'CallExpression') {
       return;
     }
     const { callee } = node;
@@ -202,7 +211,7 @@ function findNestFactoryCreate(source: SourceFile): CallExpression | undefined {
       callee.property.type === 'Identifier' &&
       callee.property.name === 'create'
     ) {
-      found = node;
+      found.push(node);
     }
   });
   return found;
