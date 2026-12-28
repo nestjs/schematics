@@ -943,6 +943,39 @@ export class SetupModule {}
       );
     });
 
+    it.each([
+      ['a variable', 'imports: featureModules'],
+      ['a shorthand property', 'imports'],
+      ['filtered', 'imports: [UsersModule, DebugModule].filter(Boolean)'],
+    ])(
+      'should leave the wiring to the user when the imports are %s',
+      async (_, imports) => {
+        const appModule = `import { Module } from '@nestjs/common';
+import { DebugModule, featureModules, imports, UsersModule } from './modules';
+
+@Module({
+  ${imports},
+})
+export class AppModule {}
+`;
+        const messages: string[] = [];
+        const subscription = runner.logger.subscribe((entry) =>
+          messages.push(entry.message),
+        );
+        const tree = await run(
+          createProject({ 'src/app.module.ts': appModule }),
+          { observe: true },
+        );
+        subscription.unsubscribe();
+
+        expect(read(tree, '/src/app.module.ts')).toBe(appModule);
+        expect(read(tree, '/src/main.ts')).toBe(MAIN);
+        expect(messages.join('\n')).toMatch(
+          /Could not add "ObserveModule" to the imports of "@Module\(\)" in "src\/app\.module\.ts" — wire up @nestjs\/observe manually/,
+        );
+      },
+    );
+
     it('should skip wiring when @nestjs/observe is already installed', async () => {
       const tree = await run(
         createProject({
