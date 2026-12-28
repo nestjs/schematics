@@ -832,6 +832,45 @@ bootstrap();
       );
     });
 
+    it('should leave the wiring to the user when main.ts creates more than one app', async () => {
+      const main = `import { NestFactory } from '@nestjs/core';
+import { AppModule } from './app.module';
+import { SetupModule } from './setup/setup.module';
+
+async function bootstrap() {
+  const app = process.env.DATABASE_URL
+    ? await NestFactory.create(AppModule)
+    : await NestFactory.create(SetupModule);
+  await app.listen(process.env.PORT ?? 3000);
+}
+bootstrap();
+`;
+      const setupModule = `import { Module } from '@nestjs/common';
+
+@Module({})
+export class SetupModule {}
+`;
+      const messages: string[] = [];
+      const subscription = runner.logger.subscribe((entry) =>
+        messages.push(entry.message),
+      );
+      const tree = await run(
+        createProject({
+          'src/main.ts': main,
+          'src/setup/setup.module.ts': setupModule,
+        }),
+        { observe: true },
+      );
+      subscription.unsubscribe();
+
+      expect(read(tree, '/src/main.ts')).toBe(main);
+      expect(read(tree, '/src/app.module.ts')).toBe(APP_MODULE);
+      expect(read(tree, '/src/setup/setup.module.ts')).toBe(setupModule);
+      expect(messages.join('\n')).toMatch(
+        /Found more than one "NestFactory\.create\(\.\.\.\)" call in "src\/main\.ts" — wire up @nestjs\/observe manually/,
+      );
+    });
+
     it('should skip wiring when @nestjs/observe is already installed', async () => {
       const tree = await run(
         createProject({
