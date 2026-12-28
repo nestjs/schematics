@@ -1,25 +1,39 @@
 import { join, normalize } from '@angular-devkit/core';
 import { Rule, Tree } from '@angular-devkit/schematics';
+import { readFileSync } from 'fs';
+import { dirname, join as joinPath } from 'path';
 import { DEFAULT_PATH_NAME } from '../lib/defaults.js';
 import { NEST_CLI_CONFIG_FILES } from './nest-cli-config.util.js';
 
 /**
  * Checks if the project uses ESM by looking for "type": "module" in package.json.
  *
+ * The tree is rooted at the cwd, so it holds no package.json when a schematic
+ * runs from a subdirectory of the project. The closest one above the cwd is
+ * read from the disk then, which is also how Node.js finds the module type.
+ *
  * @param host - The file tree representing the project.
  * @returns True if the project uses ESM, otherwise false.
  */
 export function isEsmProject(host: Tree): boolean {
-  const packageJsonPath = 'package.json';
-  const buffer = host.read(packageJsonPath);
-  if (!buffer) {
+  const packageJson =
+    host.read('package.json') ?? readClosestPackageJson(dirname(process.cwd()));
+  if (!packageJson) {
     return false;
   }
   try {
-    const packageJson = JSON.parse(buffer.toString());
-    return packageJson.type === 'module';
+    return JSON.parse(packageJson.toString()).type === 'module';
   } catch {
     return false;
+  }
+}
+
+function readClosestPackageJson(directory: string): Buffer | undefined {
+  try {
+    return readFileSync(joinPath(directory, 'package.json'));
+  } catch {
+    const parent = dirname(directory);
+    return parent === directory ? undefined : readClosestPackageJson(parent);
   }
 }
 
