@@ -832,6 +832,78 @@ bootstrap();
       );
     });
 
+    it.each([
+      [
+        'options kept in a variable',
+        '  const options = { cors: true };\n',
+        'AppModule, options',
+        'AppModule, { ...options, instrument: ObserveInstrument }',
+      ],
+      [
+        'options given a type',
+        '',
+        'AppModule, { cors: true } as NestApplicationOptions',
+        'AppModule, { cors: true, instrument: ObserveInstrument } as NestApplicationOptions',
+      ],
+      [
+        'options known by their type',
+        '  const settings: NestApplicationOptions = load();\n',
+        'AppModule, settings',
+        'AppModule, { ...settings, instrument: ObserveInstrument }',
+      ],
+      [
+        'imported options',
+        '',
+        'AppModule, appOptions',
+        'AppModule, { ...appOptions, instrument: ObserveInstrument }',
+      ],
+      [
+        'options after an adapter',
+        '',
+        'AppModule, new FastifyAdapter(), await getOptions()',
+        'AppModule, new FastifyAdapter(), { ...await getOptions(), instrument: ObserveInstrument }',
+      ],
+      [
+        'an adapter kept in a variable',
+        '  const http = new FastifyAdapter();\n',
+        'AppModule, http',
+        'AppModule, http, {\n    instrument: ObserveInstrument,\n  }',
+      ],
+      [
+        'an adapter made from options',
+        '  const options = {};\n',
+        'AppModule, createFastify(options)',
+        'AppModule, createFastify(options), {\n    instrument: ObserveInstrument,\n  }',
+      ],
+      [
+        'an instrument set in a variable',
+        '  const options = { instrument };\n',
+        'AppModule, options',
+        'AppModule, options',
+      ],
+    ])(
+      'should wire NestFactory.create() with %s',
+      async (_, declaration, args, expected) => {
+        const tree = await run(
+          createProject({
+            'src/main.ts': `import { NestFactory } from '@nestjs/core';
+import { AppModule } from './app.module';
+
+async function bootstrap() {
+${declaration}  const app = await NestFactory.create(${args});
+  await app.listen(3000);
+}
+bootstrap();
+`,
+          }),
+          { observe: true },
+        );
+        expect(read(tree, '/src/main.ts')).toContain(
+          `NestFactory.create(${expected});`,
+        );
+      },
+    );
+
     it('should leave the wiring to the user when main.ts creates more than one app', async () => {
       const main = `import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';

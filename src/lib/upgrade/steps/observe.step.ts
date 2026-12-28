@@ -1,6 +1,10 @@
 import { dirname, join, normalize, Path } from '@angular-devkit/core';
 import { Rule, Tree } from '@angular-devkit/schematics';
-import type { CallExpression, ImportDeclaration } from '@babel/types';
+import type {
+  CallExpression,
+  ImportDeclaration,
+  VariableDeclarator,
+} from '@babel/types';
 import {
   addPackageJsonDependency,
   getPackageJsonDependency,
@@ -10,6 +14,8 @@ import { MetadataManager } from '../../../utils/metadata.manager.js';
 import {
   forEachDescendant,
   getFullStart,
+  getText,
+  type Node,
   parseSource,
   type SourceFile,
 } from '../../../utils/source-file.js';
@@ -331,22 +337,34 @@ function wireMain(
 
   const args = createCall.arguments;
   const lastArgument = args[args.length - 1];
-  if (args.length >= 2 && lastArgument.type === 'ObjectExpression') {
-    if (findProperty(lastArgument, 'instrument')) {
+  const optionsArgument = findOptions(createCall, source, content);
+  if (optionsArgument) {
+    const value = resolveValue(optionsArgument, createCall, source);
+    if (
+      value.type === 'ObjectExpression' &&
+      findProperty(value, 'instrument')
+    ) {
       report.note(
         `${path}: NestFactory.create() already receives an "instrument" option.`,
       );
       return alreadyImported ? content : applyEdits(content, edits);
     }
-    if (lastArgument.properties.length === 0) {
+    const options = withoutType(optionsArgument);
+    if (options.type !== 'ObjectExpression') {
+      const { start, end } = optionsArgument;
       edits.push({
-        start: lastArgument.start!,
-        end: lastArgument.end!,
+        start: start!,
+        end: end!,
+        text: `{ ...${getText(optionsArgument, content)}, instrument: ObserveInstrument }`,
+      });
+    } else if (options.properties.length === 0) {
+      edits.push({
+        start: options.start!,
+        end: options.end!,
         text: '{ instrument: ObserveInstrument }',
       });
     } else {
-      const lastProperty =
-        lastArgument.properties[lastArgument.properties.length - 1];
+      const lastProperty = options.properties[options.properties.length - 1];
       const separator = (content
         .slice(getFullStart(lastProperty, source, content), lastProperty.end!)
         .match(/^\r?\n\s*/) || [' '])[0];
@@ -364,4 +382,95 @@ function wireMain(
     });
   }
   return applyEdits(content, edits);
+}
+
+/**
+ * Returns the options `NestFactory.create()` receives, if any. The second
+ * argument may be an HTTP adapter instead, and the options then come third.
+ */
+function findOptions(
+  createCall: CallExpression,
+  source: SourceFile,
+  content: string,
+): Node | undefined {
+  const [, second, third] = createCall.arguments;
+  if (third || !second) {
+    return third;
+  }
+  const value = resolveValue(second, createCall, source);
+  if (value.type === 'ObjectExpression') {
+    return second;
+  }
+  if (value.type === 'NewExpression') {
+    return undefined;
+  }
+  // Not known here, such as when imported: told by the type, or else the name.
+  const type = isTyped(second)
+    ? second.typeAnnotation
+    : findVariable(second, createCall, source)?.id.typeAnnotation;
+  return /(options|config)$/i.test(getText(type ?? calleeOf(second), content))
+    ? second
+    : undefined;
+}
+
+/** Returns what an expression stands for: through a variable, without a type. */
+function resolveValue(
+  expression: Node,
+  createCall: CallExpression,
+  source: SourceFile,
+): Node {
+  const variable = findVariable(expression, createCall, source);
+  return withoutType(variable?.init ?? expression);
+}
+
+/** Finds the variable an identifier names, from the innermost block outwards. */
+function findVariable(
+  expression: Node,
+  createCall: CallExpression,
+  source: SourceFile,
+): (VariableDeclarator & { id: { typeAnnotation?: Node | null } }) | undefined {
+  const identifier = withoutType(expression);
+  if (identifier.type !== 'Identifier') {
+    return undefined;
+  }
+  let found: VariableDeclarator | undefined;
+  forEachDescendant(source.program, (node) => {
+    if (
+      (node.type === 'Program' || node.type === 'BlockStatement') &&
+      node.start! <= createCall.start! &&
+      node.end! >= createCall.end!
+    ) {
+      found =
+        node.body
+          .flatMap((statement) =>
+            statement.type === 'VariableDeclaration'
+              ? statement.declarations
+              : [],
+          )
+          .find(
+            ({ id }) => id.type === 'Identifier' && id.name === identifier.name,
+          ) ?? found;
+    }
+  });
+  return found;
+}
+
+function isTyped(
+  node: Node,
+): node is Extract<Node, { type: 'TSAsExpression' | 'TSSatisfiesExpression' }> {
+  return (
+    node.type === 'TSAsExpression' || node.type === 'TSSatisfiesExpression'
+  );
+}
+
+function withoutType(node: Node): Node {
+  return isTyped(node) ? node.expression : node;
+}
+
+/** `getOptions` for `await getOptions()`. */
+function calleeOf(node: Node): Node {
+  if (node.type === 'AwaitExpression') {
+    return calleeOf(node.argument);
+  }
+  return node.type === 'CallExpression' ? node.callee : node;
 }
