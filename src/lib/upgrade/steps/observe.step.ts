@@ -178,7 +178,9 @@ function wireApplication(
   } else {
     const updated = wireRootModule(modulePath, moduleContent, serviceId);
     if (!updated) {
-      manual(`Could not find a "@Module()" decorator in "${modulePath}"`);
+      manual(
+        `Could not add "ObserveModule" to the imports of "@Module()" in "${modulePath}"`,
+      );
       return;
     }
     tree.overwrite(modulePath, updated);
@@ -301,7 +303,12 @@ function wireRootModule(
       `imports: [\n    ${symbol},\n  ]`,
     );
   }
-  return new MetadataManager(withDeclaration, path).insert('imports', symbol);
+  const updated = new MetadataManager(withDeclaration, path).insert(
+    'imports',
+    symbol,
+  );
+  // Left as they are, the imports are not an array: a variable, for example.
+  return updated === withDeclaration ? undefined : updated;
 }
 
 function wireMain(
