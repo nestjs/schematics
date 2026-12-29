@@ -5,6 +5,7 @@ import {
 } from '../../../utils/dependencies.utils.js';
 import { JSONFile } from '../../../utils/json-file.util.js';
 import {
+  isOlder,
   parseMajor,
   parseMajorMinor,
   readPackageJson,
@@ -14,7 +15,8 @@ import {
 // First Jest release whose runtime can `require()` ESM (jest-runtime 30.4.0).
 const JEST_V30 = '^30.4.0';
 const TYPES_JEST_V30 = '^30.0.0';
-const TS_JEST_FOR_JEST_30 = '^29.4.0';
+// First 29.x release whose peers accept both Jest 30 and TypeScript 6.
+const TS_JEST_V29 = '^29.4.7';
 const VM_MODULES_FLAG = '--experimental-vm-modules';
 const JEST_BIN = './node_modules/jest/bin/jest.js';
 const COMMAND_SEPARATOR = /(\s*(?:&&|\|\||;)\s*)/;
@@ -64,20 +66,18 @@ export function migrateTestRunner(report: UpgradeReport): Rule {
     }
 
     const tsJest = getPackageJsonDependency(tree, 'ts-jest');
-    const tsJestVersion = parseMajorMinor(tsJest?.version);
     if (
       tsJest &&
-      tsJestVersion &&
-      (tsJestVersion[0] < 29 ||
-        (tsJestVersion[0] === 29 && tsJestVersion[1] < 4))
+      parseMajor(tsJest.version) !== null &&
+      isOlder(tsJest.version, TS_JEST_V29)
     ) {
       addPackageJsonDependency(tree, {
         ...tsJest,
-        version: TS_JEST_FOR_JEST_30,
+        version: TS_JEST_V29,
         overwrite: true,
       });
       report.change(
-        `Updated "ts-jest" from "${tsJest.version}" to "${TS_JEST_FOR_JEST_30}" (first release supporting Jest 30)`,
+        `Updated "ts-jest" from "${tsJest.version}" to "${TS_JEST_V29}" (first release supporting Jest 30 and TypeScript 6)`,
       );
     }
 

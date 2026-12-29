@@ -294,6 +294,29 @@ describe('Upgrade Factory', () => {
       );
     });
 
+    it.each([
+      ['typescript-eslint', '^8.20.0', '^8.58.0'],
+      ['typescript-eslint', '^8.58.1', '^8.58.1'],
+      ['@typescript-eslint/eslint-plugin', '^8.0.0', '^8.58.0'],
+      ['@typescript-eslint/parser', '8.55.0', '^8.58.0'],
+      ['@typescript-eslint/parser', '^7.18.0', '^7.18.0'],
+    ])(
+      'should give %s %s a range that accepts TypeScript 6',
+      async (name, version, expected) => {
+        const tree = await run(
+          createProject({
+            'package.json': packageJson({
+              devDependencies: { [name]: version },
+            }),
+          }),
+        );
+
+        expect(readJson(tree, '/package.json').devDependencies[name]).toBe(
+          expected,
+        );
+      },
+    );
+
     it('should not add packages that are not installed', async () => {
       const tree = await run(createProject());
       const pkg = readJson(tree, '/package.json');

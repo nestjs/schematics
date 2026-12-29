@@ -263,7 +263,7 @@ describe('Upgrade Factory (additional steps)', () => {
       const dev = readJson(tree, '/package.json').devDependencies;
       expect(dev.jest).toBe('^30.4.0');
       expect(dev['@types/jest']).toBe('^30.0.0');
-      expect(dev['ts-jest']).toBe('^29.4.0');
+      expect(dev['ts-jest']).toBe('^29.4.7');
       expect(output()).toMatch(/Node\.js v24\.9\+/);
     });
 
@@ -471,15 +471,37 @@ describe('Upgrade Factory (additional steps)', () => {
             devDependencies: {
               jest: '^30.5.0',
               '@types/jest': '^30.0.0',
-              'ts-jest': '^29.4.1',
+              'ts-jest': '^29.4.7',
             },
           }),
         }),
       );
       const dev = readJson(tree, '/package.json').devDependencies;
       expect(dev.jest).toBe('^30.5.0');
-      expect(dev['ts-jest']).toBe('^29.4.1');
+      expect(dev['ts-jest']).toBe('^29.4.7');
     });
+
+    it.each([
+      ['^29.4.0', '^29.4.7'],
+      ['29.4.6', '^29.4.7'],
+      ['^29.4.9', '^29.4.9'],
+      ['next', 'next'],
+    ])(
+      'should give ts-jest %s a range that accepts TypeScript 6',
+      async (version, expected) => {
+        const tree = await run(
+          createProject({
+            'package.json': packageJson({
+              devDependencies: { jest: '^30.0.0', 'ts-jest': version },
+            }),
+          }),
+        );
+
+        expect(readJson(tree, '/package.json').devDependencies['ts-jest']).toBe(
+          expected,
+        );
+      },
+    );
 
     it('should say nothing about Jest for Vitest projects', async () => {
       await run(

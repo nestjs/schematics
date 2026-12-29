@@ -81,6 +81,12 @@ const CLI_V12_PEERS: Record<string, string> = {
 };
 
 const TYPESCRIPT_V6 = '^6.0.0';
+const TYPESCRIPT_ESLINT_PACKAGES = [
+  'typescript-eslint',
+  '@typescript-eslint/eslint-plugin',
+  '@typescript-eslint/parser',
+];
+const TYPESCRIPT_ESLINT_FOR_TYPESCRIPT_V6 = '^8.58.0';
 const MIN_NODE_ENGINE = '>=20.19.0';
 
 const ALL_DEPENDENCY_TYPES = [
@@ -145,6 +151,7 @@ export function updateNestDependencies(
         'TypeScript 6 deprecates several legacy "tsconfig.json" options (e.g. "baseUrl", "esModuleInterop" defaults changed). Run "npx tsc --noEmit" after installing and adjust your configuration if needed.',
       );
     }
+    updateTypescriptEslint(tree, report);
     updateNodeEngine(tree, report);
     return tree;
   };
@@ -195,6 +202,29 @@ function updateCliPeers(tree: Tree, report: UpgradeReport): void {
     addPackageJsonDependency(tree, { ...dependency, version, overwrite: true });
     report.change(
       `Updated "${name}" from "${dependency.version}" to "${version}" (required by @nestjs/cli v12)`,
+    );
+  }
+}
+
+/**
+ * typescript-eslint 8.58.0 is the first release whose peers accept TypeScript
+ * 6. A lockfile holds on to an older 8.x that the range still allows, and npm
+ * then fails to install. Majors before 8 do not limit the TypeScript version.
+ */
+function updateTypescriptEslint(tree: Tree, report: UpgradeReport): void {
+  const version = TYPESCRIPT_ESLINT_FOR_TYPESCRIPT_V6;
+  for (const name of TYPESCRIPT_ESLINT_PACKAGES) {
+    const dependency = getPackageJsonDependency(tree, name);
+    if (
+      !dependency ||
+      parseMajor(dependency.version) !== 8 ||
+      !isOlder(dependency.version, version)
+    ) {
+      continue;
+    }
+    addPackageJsonDependency(tree, { ...dependency, version, overwrite: true });
+    report.change(
+      `Updated "${name}" from "${dependency.version}" to "${version}" (first release supporting TypeScript 6)`,
     );
   }
 }
