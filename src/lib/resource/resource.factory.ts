@@ -17,6 +17,7 @@ import {
   url,
 } from '@angular-devkit/schematics';
 import { NodePackageInstallTask } from '@angular-devkit/schematics/tasks';
+import { relative } from 'path';
 import pluralize from 'pluralize';
 import {
   DeclarationOptions,
@@ -34,6 +35,7 @@ import { formatFiles } from '../../utils/format-files.rule.js';
 import { normalizeToKebabOrSnakeCase } from '../../utils/formatting.js';
 import { Location, NameParser } from '../../utils/name.parser.js';
 import {
+  findProjectAboveCwd,
   isEsmProject,
   mergeSourceRoot,
 } from '../../utils/source-root.helpers.js';
@@ -190,9 +192,13 @@ function addMappedTypesDependencyIfApplies(options: ResourceOptions): Rule {
       if (options.type === 'graphql-code-first') {
         return;
       }
+      const parent = host.exists('package.json')
+        ? undefined
+        : findProjectAboveCwd();
+      const project = parent?.tree ?? host;
       if (options.type === 'rest') {
         const nodeDependencyRef = getPackageJsonDependency(
-          host,
+          project,
           '@nestjs/swagger',
         );
         if (nodeDependencyRef) {
@@ -201,10 +207,20 @@ function addMappedTypesDependencyIfApplies(options: ResourceOptions): Rule {
         }
       }
       const nodeDependencyRef = getPackageJsonDependency(
-        host,
+        project,
         '@nestjs/mapped-types',
       );
-      if (!nodeDependencyRef) {
+      if (!nodeDependencyRef && parent) {
+        // The tree can't change a file above its root, so the package manager
+        // adds the dependency to that package.json.
+        context.addTask(
+          new NodePackageInstallTask({
+            packageName: '@nestjs/mapped-types',
+            workingDirectory: relative(process.cwd(), parent.directory),
+            packageManager: detectPackageManager(project),
+          }),
+        );
+      } else if (!nodeDependencyRef) {
         addPackageJsonDependency(host, {
           type: NodeDependencyType.Default,
           name: '@nestjs/mapped-types',
