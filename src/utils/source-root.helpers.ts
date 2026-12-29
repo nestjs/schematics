@@ -1,6 +1,7 @@
-import { join, normalize } from '@angular-devkit/core';
-import { Rule, Tree } from '@angular-devkit/schematics';
-import { readFileSync } from 'fs';
+import { join, normalize, virtualFs } from '@angular-devkit/core';
+import { NodeJsSyncHost } from '@angular-devkit/core/node';
+import { HostTree, Rule, Tree } from '@angular-devkit/schematics';
+import { existsSync } from 'fs';
 import { dirname, join as joinPath } from 'path';
 import { DEFAULT_PATH_NAME } from '../lib/defaults.js';
 import { NEST_CLI_CONFIG_FILES } from './nest-cli-config.util.js';
@@ -16,8 +17,9 @@ import { NEST_CLI_CONFIG_FILES } from './nest-cli-config.util.js';
  * @returns True if the project uses ESM, otherwise false.
  */
 export function isEsmProject(host: Tree): boolean {
-  const packageJson =
-    host.read('package.json') ?? readClosestPackageJson(dirname(process.cwd()));
+  const packageJson = (
+    host.exists('package.json') ? host : findProjectAboveCwd()?.tree
+  )?.read('package.json');
   if (!packageJson) {
     return false;
   }
@@ -28,13 +30,26 @@ export function isEsmProject(host: Tree): boolean {
   }
 }
 
-function readClosestPackageJson(directory: string): Buffer | undefined {
-  try {
-    return readFileSync(joinPath(directory, 'package.json'));
-  } catch {
-    const parent = dirname(directory);
-    return parent === directory ? undefined : readClosestPackageJson(parent);
+/**
+ * Finds the project a schematic runs in when the cwd is a subdirectory of it:
+ * the closest directory above the cwd that holds a package.json.
+ *
+ * @returns The directory and a tree of it, or undefined if there is none.
+ */
+export function findProjectAboveCwd():
+  { directory: string; tree: Tree } | undefined {
+  let directory = process.cwd();
+  while (directory !== dirname(directory)) {
+    directory = dirname(directory);
+    if (existsSync(joinPath(directory, 'package.json'))) {
+      const host = new virtualFs.ScopedHost(
+        new NodeJsSyncHost(),
+        normalize(directory),
+      );
+      return { directory, tree: new HostTree(host) };
+    }
   }
+  return undefined;
 }
 
 /**

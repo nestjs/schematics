@@ -3,6 +3,8 @@ import {
   SchematicTestRunner,
   UnitTestTree,
 } from '@angular-devkit/schematics/testing';
+import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
 import * as path from 'path';
 import type { ApplicationOptions } from '../application/application.schema.js';
 import type { ResourceOptions } from './resource.schema.js';
@@ -1562,5 +1564,73 @@ type Mutation {
         options: expect.objectContaining({ packageManager: undefined }),
       }),
     ]);
+  });
+
+  // The CLI roots the tree at the cwd, so the tree of a subdirectory does not
+  // hold the package.json of the project.
+  describe('when run from a subdirectory of the project', () => {
+    let project: string;
+
+    beforeEach(() => {
+      project = mkdtempSync(path.join(tmpdir(), 'nest-schematics-'));
+      vi.spyOn(process, 'cwd').mockReturnValue(
+        path.join(project, 'src', 'billing'),
+      );
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      rmSync(project, { recursive: true, force: true });
+    });
+
+    const generate = (dependencies: Record<string, string>) => {
+      writeFileSync(
+        path.join(project, 'package.json'),
+        JSON.stringify({ name: 'project', dependencies }),
+      );
+      return runner.runSchematic('resource', { name: 'users' });
+    };
+
+    it('should install @nestjs/mapped-types in the project', async () => {
+      const tree = await generate({});
+
+      expect(runner.tasks).toEqual([
+        expect.objectContaining({
+          name: 'node-package',
+          options: expect.objectContaining({
+            packageName: '@nestjs/mapped-types',
+            workingDirectory: path.join('..', '..'),
+          }),
+        }),
+      ]);
+      expect(tree.exists('/package.json')).toBe(false);
+    });
+
+    it('should install @nestjs/mapped-types with the project package manager', async () => {
+      writeFileSync(path.join(project, 'bun.lock'), '');
+
+      await generate({});
+
+      expect(runner.tasks).toEqual([
+        expect.objectContaining({
+          options: expect.objectContaining({ packageManager: 'bun' }),
+        }),
+      ]);
+    });
+
+    it('should not install @nestjs/mapped-types when the project has it', async () => {
+      await generate({ '@nestjs/mapped-types': '*' });
+
+      expect(runner.tasks).toEqual([]);
+    });
+
+    it('should use @nestjs/swagger when the project has it', async () => {
+      const tree = await generate({ '@nestjs/swagger': '^12.0.0' });
+
+      expect(runner.tasks).toEqual([]);
+      expect(tree.readContent('/users/dto/update-user.dto.ts')).toContain(
+        "import { PartialType } from '@nestjs/swagger';",
+      );
+    });
   });
 });
