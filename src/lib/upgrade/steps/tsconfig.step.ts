@@ -15,6 +15,7 @@ const NODENEXT_SNIPPET = `{
 const GLOBAL_TYPES: Record<string, string> = {
   node: '"process" (error TS2591)',
   jest: '"describe" (error TS2593)',
+  multer: '"Express.Multer" (error TS2694)',
 };
 
 /** Options TypeScript 6 deprecates, other than "baseUrl" (TS5101/TS5107). */
@@ -109,7 +110,7 @@ export function checkTsConfig(report: UpgradeReport): Rule {
     );
     if (types.length > 0 && !('types' in compilerOptions)) {
       report.action(
-        `tsconfig.json does not set "types", which TypeScript 6 defaults to [], so globals such as ${types.map((name) => GLOBAL_TYPES[name]).join(' and ')} are not found. Add \`"types": [${types.map((name) => `"${name}"`).join(', ')}]\` to its "compilerOptions".`,
+        `tsconfig.json does not set "types", which TypeScript 6 defaults to [], so globals such as ${new Intl.ListFormat('en').format(types.map((name) => GLOBAL_TYPES[name]))} are not found. Add \`"types": [${types.map((name) => `"${name}"`).join(', ')}]\` to its "compilerOptions".`,
       );
     }
 
