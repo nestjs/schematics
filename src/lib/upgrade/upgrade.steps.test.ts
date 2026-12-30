@@ -588,6 +588,68 @@ const options = { validationOptions: { playground: true };
     });
   });
 
+  describe('namespace imports', () => {
+    const E2E_SPEC = `import * as request from 'supertest';
+import * as path from 'path';
+
+it('/ (GET)', () => request(app.getHttpServer()).get(path.posix.join('/')));
+`;
+
+    it('should import a package that is called with a default import', async () => {
+      const tree = await run(
+        createProject({ 'test/app.e2e-spec.ts': E2E_SPEC }),
+      );
+
+      expect(read(tree, '/test/app.e2e-spec.ts')).toBe(
+        E2E_SPEC.replace('* as request', 'request'),
+      );
+      expect(output()).toContain(
+        '/test/app.e2e-spec.ts: replaced the namespace import of "supertest" with a default import',
+      );
+    });
+
+    it.each([
+      ["import * as Redis from 'ioredis';", 'new Redis();'],
+      ["import * as Base from 'base';", 'class A extends Base {}'],
+      ["import * as Base from 'base';", 'const A = class extends Base {};'],
+      ["import * as gql from 'graphql-tag';", 'gql`{ cats }`;'],
+      ["import * as csurf from 'csurf';", '@Use(csurf()) class A {}'],
+      ["import * as passport from 'passport';", 'passport.initialize();'],
+    ])('should rewrite "%s" for "%s"', async (statement, usage) => {
+      const tree = await run(
+        createProject({ 'src/a.ts': `${statement}\n${usage}\n` }),
+      );
+
+      expect(read(tree, '/src/a.ts')).toBe(
+        `${statement.replace('* as ', '')}\n${usage}\n`,
+      );
+    });
+
+    it.each([
+      ["import * as Joi from 'joi';", 'Joi.object();'],
+      ["import type * as Joi from 'joi';", 'Joi();'],
+      ["import joi, * as Joi from 'joi';", 'Joi();'],
+    ])('should keep "%s" for "%s"', async (statement, usage) => {
+      const content = `${statement}\n${usage}\n`;
+      const tree = await run(createProject({ 'src/a.ts': content }));
+
+      expect(read(tree, '/src/a.ts')).toBe(content);
+    });
+
+    it('should keep namespace imports when esModuleInterop is turned off', async () => {
+      const tree = await run(
+        createProject({
+          'tsconfig.json': JSON.stringify({
+            compilerOptions: { esModuleInterop: false },
+          }),
+          'test/app.e2e-spec.ts': E2E_SPEC,
+        }),
+      );
+
+      expect(read(tree, '/test/app.e2e-spec.ts')).toBe(E2E_SPEC);
+    });
+  });
+
   describe('observe (monorepo)', () => {
     it('should wire every application project with its name as serviceId', async () => {
       const main = (

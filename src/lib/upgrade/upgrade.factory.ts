@@ -15,6 +15,7 @@ import {
 } from './steps/dependencies.step.js';
 import { migrateFastify } from './steps/fastify.step.js';
 import { migrateGraphql } from './steps/graphql.step.js';
+import { migrateNamespaceImports } from './steps/imports.step.js';
 import { migrateNats } from './steps/nats.step.js';
 import { setupObserve } from './steps/observe.step.js';
 import { migrateTestRunner } from './steps/testing.step.js';
@@ -48,6 +49,7 @@ export function main(options: UpgradeOptions): Rule {
     migrateGraphql(report),
     migrateNats(report),
     migrateConfigModule(report),
+    migrateNamespaceImports(report),
     options.observe ? setupObserve(report) : noop(),
     checkTsConfig(report),
     reviewSources(report),
