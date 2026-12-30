@@ -967,6 +967,30 @@ export class BService implements OnApplicationBootstrap {
       );
     });
 
+    it('should ask for the multer types when the project uses Express.Multer', async () => {
+      await run(
+        createProject({
+          'package.json': packageJson({
+            devDependencies: {
+              '@types/jest': '^30.0.0',
+              '@types/multer': '^2.0.0',
+              '@types/node': '^22.0.0',
+              typescript: '^6.0.0',
+            },
+          }),
+          'tsconfig.json': JSON.stringify({
+            compilerOptions: {
+              module: 'nodenext',
+              moduleResolution: 'nodenext',
+            },
+          }),
+        }),
+      );
+      expect(output()).toContain(
+        '"process" (error TS2591), "describe" (error TS2593), and "Express.Multer" (error TS2694) are not found. Add `"types": ["node", "jest", "multer"]`',
+      );
+    });
+
     it('should ask for rootDir in tsconfig.json when ts-jest compiles the specs', async () => {
       await run(
         createProject({
