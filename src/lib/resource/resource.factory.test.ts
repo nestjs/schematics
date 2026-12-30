@@ -1568,6 +1568,42 @@ type Mutation {
 
   // The CLI roots the tree at the cwd, so the tree of a subdirectory does not
   // hold the package.json of the project.
+  describe('[GraphQL - Query names]', () => {
+    describe.each([
+      { name: 'user', entity: 'User', findAll: 'users', findOne: 'user' },
+      { name: 'news', entity: 'News', findAll: 'findAllNews', findOne: 'news' },
+    ])('when the resource is "$name"', ({ name, entity, findAll, findOne }) => {
+      it('should not generate two queries with the same name (code first)', async () => {
+        const tree = await runner.runSchematic('resource', {
+          name,
+          crud: true,
+          type: 'graphql-code-first',
+        });
+        const resolver = tree.readContent(`/${name}/${name}.resolver.ts`);
+        expect(resolver).toContain(
+          `@Query(() => [${entity}], { name: '${findAll}' })\n  findAll()`,
+        );
+        expect(resolver).toContain(
+          `@Query(() => ${entity}, { name: '${findOne}' })\n  findOne(`,
+        );
+      });
+
+      it('should not generate two queries with the same name (schema first)', async () => {
+        const tree = await runner.runSchematic('resource', {
+          name,
+          crud: true,
+          type: 'graphql-schema-first',
+        });
+        const resolver = tree.readContent(`/${name}/${name}.resolver.ts`);
+        expect(resolver).toContain(`@Query('${findAll}')\n  findAll()`);
+        expect(resolver).toContain(`@Query('${findOne}')\n  findOne(`);
+        expect(tree.readContent(`/${name}/${name}.graphql`)).toContain(
+          `type Query {\n  ${findAll}: [${entity}]!\n  ${findOne}(id: Int!): ${entity}\n}`,
+        );
+      });
+    });
+  });
+
   describe('when run from a subdirectory of the project', () => {
     let project: string;
 

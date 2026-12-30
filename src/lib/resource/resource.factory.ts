@@ -152,10 +152,25 @@ function generate(options: ResourceOptions): Source {
           );
         },
         singular: (name: string) => pluralize.singular(name) as string,
+        findAllQuery: getFindAllQueryName,
         ent: (name: string) => name + '.entity',
       }),
       move(options.path!),
     ])(context);
+}
+
+/**
+ * Returns the name of the query that finds all entities. A resource with a
+ * singular name ("user") needs the plural here, since the query that finds one
+ * entity has that name already. Some nouns ("news") have no other plural form.
+ */
+function getFindAllQueryName(name: string): string {
+  const resource = classify(name);
+  if (resource !== pluralize.singular(resource)) {
+    return resource;
+  }
+  const plural = pluralize.plural(resource);
+  return plural === resource ? `FindAll${resource}` : plural;
 }
 
 function addDeclarationToModule(options: ResourceOptions): Rule {
