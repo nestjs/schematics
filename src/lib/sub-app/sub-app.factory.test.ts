@@ -477,6 +477,67 @@ describe('SubApp Factory', () => {
     ]);
   });
 
+  describe('when the original application has its own source root', () => {
+    const convert = async (options: Partial<SubAppOptions> = {}) => {
+      const tree: UnitTestTree = new UnitTestTree(new EmptyTree());
+      tree.create('/nest-cli.json', JSON.stringify({ sourceRoot: 'source' }));
+
+      return runner.runSchematic(
+        'sub-app',
+        { name: 'project', sourceRoot: 'source', ...options } as SubAppOptions,
+        tree,
+      );
+    };
+
+    it('should keep it in the project of that application', async () => {
+      const config = readJson(await convert(), '/nest-cli.json');
+
+      expect(config['sourceRoot']).toEqual('apps/nestjs-schematics/source');
+      expect(config['projects']['nestjs-schematics']['sourceRoot']).toEqual(
+        'apps/nestjs-schematics/source',
+      );
+      expect(config['projects']['project']['sourceRoot']).toEqual(
+        'apps/project/src',
+      );
+    });
+
+    it('should include it in the tsconfig of that application', async () => {
+      const tree = await convert();
+
+      expect(
+        readJson(tree, '/apps/nestjs-schematics/tsconfig.app.json')['include'],
+      ).toEqual(['source/**/*']);
+      expect(
+        readJson(tree, '/apps/project/tsconfig.app.json')['include'],
+      ).toEqual(['src/**/*']);
+    });
+
+    it('should load its entry file in a JavaScript workspace', async () => {
+      const tree = await convert({ language: 'js' });
+
+      expect(tree.readContent('/apps/nestjs-schematics/index.js')).toContain(
+        "require('./source/main');",
+      );
+    });
+
+    it('should not include only the base directory the CLI generates into', async () => {
+      const tree = new UnitTestTree(new EmptyTree());
+      tree.create('/nest-cli.json', JSON.stringify({ sourceRoot: 'src' }));
+
+      const converted = await runner.runSchematic(
+        'sub-app',
+        { name: 'project', sourceRoot: 'src/modules' } as SubAppOptions,
+        tree,
+      );
+
+      expect(
+        readJson(converted, '/apps/nestjs-schematics/tsconfig.app.json')[
+          'include'
+        ],
+      ).toEqual(['src/**/*']);
+    });
+  });
+
   it.each(['/.nestcli.json', '/nest.json'])(
     'should not register the application in %s, which the CLI ignores',
     async (legacyPath) => {

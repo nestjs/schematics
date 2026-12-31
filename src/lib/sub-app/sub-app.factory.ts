@@ -69,7 +69,11 @@ export function main(options: SubAppOptions): Rule {
       isMonorepo(tree)
         ? noop()(tree, context)
         : chain([
-            branchAndMerge(mergeWith(generateWorkspace(options, appName))),
+            branchAndMerge(
+              mergeWith(
+                generateWorkspace(options, appName, readSourceRoot(tree)),
+              ),
+            ),
             moveDefaultAppToApps(options.path!, appName, options.sourceRoot),
           ])(tree, context),
     addAppsToCliOptions(options.path!, options.name, appName),
@@ -609,15 +613,15 @@ function updateMainAppOptions(
     return;
   }
   const rootFilePath = join(projectRoot as Path, appName);
+  const sourceRoot = join(
+    rootFilePath,
+    (optionsFile.sourceRoot as string) || DEFAULT_PATH_NAME,
+  );
   const tsConfigPath = join(rootFilePath, 'tsconfig.app.json');
 
   optionsFile.monorepo = true;
   optionsFile.root = rootFilePath;
-  optionsFile.sourceRoot = join(
-    projectRoot as Path,
-    appName,
-    (optionsFile.sourceRoot as string) || DEFAULT_PATH_NAME,
-  );
+  optionsFile.sourceRoot = sourceRoot;
   if (!optionsFile.compilerOptions) {
     optionsFile.compilerOptions = {};
   }
@@ -631,20 +635,34 @@ function updateMainAppOptions(
     type: PROJECT_TYPE.APPLICATION,
     root: rootFilePath,
     entryFile: optionsFile.entryFile || 'main',
-    sourceRoot: join(rootFilePath, DEFAULT_PATH_NAME),
+    sourceRoot,
     compilerOptions: {
       tsConfigPath,
     },
   };
 }
 
-function generateWorkspace(options: SubAppOptions, appName: string): Source {
+/** The source root in the CLI config, which the original app keeps. */
+function readSourceRoot(host: Tree): string {
+  const path = findNestCliConfigPath(host);
+  const config = path
+    ? readJsonFile<{ sourceRoot?: string }>(host, path)
+    : null;
+  return normalize(config?.sourceRoot || DEFAULT_PATH_NAME);
+}
+
+function generateWorkspace(
+  options: SubAppOptions,
+  appName: string,
+  sourceRoot: string,
+): Source {
   const path = join(options.path as Path, appName);
   return apply(url(join('./workspace' as Path, options.language!)), [
     template({
       ...strings,
       ...options,
       name: appName,
+      sourceRoot,
     }),
     move(path),
   ]);

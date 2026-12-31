@@ -5,6 +5,6 @@
     "rootDir": "../..",
     "outDir": "../../dist/apps/<%= name %>"
   },
-  "include": ["src/**/*"],
+  "include": ["<%= sourceRoot %>/**/*"],
   "exclude": ["node_modules", "dist", "test", "**/*<%= specFileSuffix %>.ts"]
 }
