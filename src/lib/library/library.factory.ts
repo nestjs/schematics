@@ -23,11 +23,13 @@ import {
   usesRspackBuilder,
 } from '../../utils/rspack-dependencies.rule.js';
 import {
+  addLibraryToJestE2eConfig,
   createModuleNameMapper,
   findNestCliConfigPath,
   inPlaceSortByKeys,
   NEST_CLI_CONFIG_FILES,
   normalizeToKebabOrSnakeCase,
+  readProjects,
   warnAboutLegacyNestCliConfig,
 } from '../../utils/index.js';
 import {
@@ -197,29 +199,27 @@ function updateNpmScripts(
 
 function updateJestEndToEnd(options: LibraryOptions) {
   return (host: Tree) => {
-    const pathToFile = join('test' as Path, 'jest-e2e.json');
-    if (!host.exists(pathToFile)) {
-      return host;
-    }
     const distRoot = join(options.path as Path, options.name, 'src');
     const packageKey = options.prefix
       ? options.prefix + '/' + options.name
       : options.name;
 
-    return updateJsonFile(
-      host,
-      pathToFile,
-      (jestOptions: Record<string, any>) => {
-        if (!jestOptions.moduleNameMapper) {
-          jestOptions.moduleNameMapper = {};
-        }
-        const packageRoot = '<rootDir>/../' + distRoot;
-        const newMapper = createModuleNameMapper(packageKey, packageRoot);
-        Object.assign(jestOptions.moduleNameMapper, newMapper);
-
-        inPlaceSortByKeys(jestOptions.moduleNameMapper as Record<string, any>);
-      },
-    );
+    // In a monorepo each application has a config of its own.
+    const testRoots = new Set(['test' as Path]);
+    for (const project of readProjects(host)) {
+      if (project.type === PROJECT_TYPE.APPLICATION && project.root) {
+        testRoots.add(join(normalize(project.root), 'test'));
+      }
+    }
+    for (const testRoot of testRoots) {
+      addLibraryToJestE2eConfig(
+        host,
+        join(testRoot, 'jest-e2e.json'),
+        packageKey,
+        distRoot,
+      );
+    }
+    return host;
   };
 }
 

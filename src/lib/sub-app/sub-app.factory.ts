@@ -21,10 +21,12 @@ import { parse, stringify } from 'comment-json';
 import { formatFiles } from '../../utils/format-files.rule.js';
 import { addRspackDependencies } from '../../utils/rspack-dependencies.rule.js';
 import {
+  addLibraryToJestE2eConfig,
   findNestCliConfigPath,
   inPlaceSortByKeys,
   normalizeToKebabOrSnakeCase,
   readJsonFile,
+  readProjects,
   warnAboutLegacyNestCliConfig,
 } from '../../utils/index.js';
 import {
@@ -71,6 +73,7 @@ export function main(options: SubAppOptions): Rule {
         : chain([
             branchAndMerge(mergeWith(generateWorkspace(options, appName))),
             moveDefaultAppToApps(options.path!, appName, options.sourceRoot),
+            addLibrariesToJestEndToEnd(options.path!, appName),
           ])(tree, context),
     addAppsToCliOptions(options.path!, options.name, appName),
     addRspackDependencies(options),
@@ -83,6 +86,7 @@ export function main(options: SubAppOptions): Rule {
       return tree;
     },
     branchAndMerge(mergeWith(generate(options))),
+    addLibrariesToJestEndToEnd(options.path!, options.name),
     options.format === true ? formatFiles() : noop(),
   ]);
 }
@@ -535,6 +539,46 @@ function moveDefaultAppToApps(
     moveDirectoryTo(sourceRoot, appDestination, host);
 
     moveDirectoryTo('test', appDestination, host);
+    return host;
+  };
+}
+
+/**
+ * Maps the libraries the workspace already has in the Jest e2e config of an
+ * app. Jest doesn't read the `paths` that `nest g library` adds to
+ * tsconfig.json, and the mapping it adds to the e2e config of a standard
+ * project is relative to the `test` folder, which moves with the app.
+ */
+function addLibrariesToJestEndToEnd(
+  projectRoot: string,
+  appName: string,
+): Rule {
+  return (host: Tree) => {
+    const configPath = join(
+      projectRoot as Path,
+      appName,
+      'test',
+      'jest-e2e.json',
+    );
+    const tsconfig = readJsonFile<TsConfigPartialType>(host, 'tsconfig.json');
+    const aliases = Object.entries<string[]>(
+      tsconfig?.compilerOptions?.paths ?? {},
+    );
+    for (const { type, sourceRoot } of readProjects(host)) {
+      if (type !== PROJECT_TYPE.LIBRARY || !sourceRoot) {
+        continue;
+      }
+      const sources = join(normalize(sourceRoot), '*');
+      const alias = aliases.find(
+        ([key, targets]) =>
+          key.endsWith('/*') &&
+          targets.some((target) => normalize(target) === sources),
+      );
+      if (alias) {
+        const packageKey = alias[0].slice(0, -'/*'.length);
+        addLibraryToJestE2eConfig(host, configPath, packageKey, sourceRoot);
+      }
+    }
     return host;
   };
 }
