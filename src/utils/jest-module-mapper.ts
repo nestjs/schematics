@@ -52,10 +52,21 @@ export function addLibraryToJestE2eConfig(
     dirname(normalize(`/${configPath}`)),
     normalize(`/${sourceRoot}`),
   );
-  Object.assign(
-    jestOptions.moduleNameMapper,
-    createModuleNameMapper(packageKey, `<rootDir>/${pathToSources}`),
+  const newMapper = createModuleNameMapper(
+    packageKey,
+    `<rootDir>/${pathToSources}`,
   );
+  for (const [key, target] of Object.entries(newMapper)) {
+    const current = jestOptions.moduleNameMapper[key];
+    // Keep a mapping written by hand, such as one to a mock.
+    if (
+      !current ||
+      (typeof current === 'string' &&
+        current.endsWith(`/${normalize(sourceRoot)}/$1`))
+    ) {
+      jestOptions.moduleNameMapper[key] = target;
+    }
+  }
   inPlaceSortByKeys(jestOptions.moduleNameMapper as Record<string, any>);
   host.overwrite(configPath, stringify(jestOptions, null, 2));
 }

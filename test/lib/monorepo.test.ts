@@ -473,6 +473,22 @@ describe('Monorepo workspace schematics', () => {
       });
     });
 
+    it.each([
+      ['a path', '<rootDir>/mocks/shared'],
+      ['a list of paths', ['<rootDir>/mocks/shared', '<rootDir>/mocks']],
+    ])('should keep a library mapped by hand to %s', async (_, target) => {
+      const mock = { '^@app/shared(|/.*)$': target };
+      let tree = await app();
+      tree = await addLibrary(tree);
+      patchJson(tree, '/test/jest-e2e.json', (jest) => {
+        jest.moduleNameMapper = mock;
+      });
+      tree = await convert(tree);
+
+      expect(mapperOf(tree, defaultAppConfig)).toEqual(mock);
+      expect(mapperOf(tree, addedAppConfig)).toEqual(shared);
+    });
+
     it('should not change the config of an app without libraries', async () => {
       let tree = await app();
       const original = tree.readContent('/test/jest-e2e.json');
