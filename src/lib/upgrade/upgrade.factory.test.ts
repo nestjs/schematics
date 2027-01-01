@@ -967,6 +967,51 @@ export class SetupModule {}
     });
 
     it.each([
+      ['// imports: []', '[]', '[\n    ObserveModule.forRoot('],
+      [
+        "const text = 'imports: []';",
+        '[UsersModule]',
+        '[UsersModule, ObserveModule.forRoot(',
+      ],
+      [
+        'const config = { imports: [] };',
+        '[/* keep */]',
+        '[/* keep */ObserveModule.forRoot(',
+      ],
+    ])(
+      'should register Observe in @Module after %s',
+      async (before, value, expected) => {
+        const appModule = `import { Module } from '@nestjs/common';
+import { UsersModule } from './users.module';
+${before}
+@Module({ imports: ${value} })
+export class AppModule {}
+`;
+        const tree = await run(
+          createProject({ 'src/app.module.ts': appModule }),
+          { observe: true },
+        );
+        expect(read(tree, '/src/app.module.ts')).toContain(
+          `${before}\n@Module({ imports: ${expected}`,
+        );
+        expect(read(tree, '/src/main.ts')).toContain(
+          'instrument: ObserveInstrument',
+        );
+      },
+    );
+
+    it.each([
+      [
+        'a variable after a comment',
+        '// imports: []\n  imports: featureModules',
+      ],
+      ['spread', '/* imports: [] */ ...{ imports: [UsersModule] }'],
+      [
+        'overridden',
+        'imports: [], ...(process.env.DEBUG ? { imports: [DebugModule] } : {})',
+      ],
+      ['computed', "/* imports: [] */ ['imports']: [UsersModule]"],
+      ['duplicated', 'imports: [], imports: [UsersModule]'],
       ['a variable', 'imports: featureModules'],
       ['a shorthand property', 'imports'],
       ['filtered', 'imports: [UsersModule, DebugModule].filter(Boolean)'],
@@ -996,6 +1041,25 @@ export class AppModule {}
         expect(messages.join('\n')).toMatch(
           /Could not add "ObserveModule" to the imports of "@Module\(\)" in "src\/app\.module\.ts" — wire up @nestjs\/observe manually/,
         );
+      },
+    );
+
+    it.each([
+      '@Module({})\nclass Helper {}\n@Module({ imports: [] })',
+      'const Root = Module;\n@Root({ imports: [] })\n@Module({ providers: [] })',
+    ])(
+      'should leave ambiguous decorators to the user for %s',
+      async (decorators) => {
+        const appModule = `import { Module } from '@nestjs/common';
+${decorators}
+export class AppModule {}
+`;
+        const tree = await run(
+          createProject({ 'src/app.module.ts': appModule }),
+          { observe: true },
+        );
+        expect(read(tree, '/src/app.module.ts')).toBe(appModule);
+        expect(read(tree, '/src/main.ts')).toBe(MAIN);
       },
     );
 

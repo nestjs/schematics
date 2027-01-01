@@ -14,8 +14,10 @@ import { MetadataManager } from '../../../utils/metadata.manager.js';
 import {
   forEachDescendant,
   getFullStart,
+  getPropertyName,
   getText,
   type Node,
+  type ObjectExpression,
   parseSource,
   type SourceFile,
 } from '../../../utils/source-file.js';
@@ -158,9 +160,9 @@ function wireApplication(
     return;
   }
   const rootModuleName = rootModuleArgument.name;
-  const moduleImport = findImportOf(mainSource, rootModuleName);
-  const specifier = moduleImport?.source.value;
-  if (!moduleImport || !specifier || !specifier.startsWith('.')) {
+  const root = findImportOf(mainSource, rootModuleName);
+  const specifier = root?.declaration.source.value;
+  if (!root || !specifier?.startsWith('.')) {
     manual(`Could not locate the file declaring "${rootModuleName}"`);
     return;
   }
@@ -176,7 +178,12 @@ function wireApplication(
       `${modulePath}: "createObserveModule()" is already present; leaving the module untouched.`,
     );
   } else {
-    const updated = wireRootModule(modulePath, moduleContent, serviceId);
+    const updated = wireRootModule(
+      modulePath,
+      moduleContent,
+      serviceId,
+      root.name,
+    );
     if (!updated) {
       manual(
         `Could not add "ObserveModule" to the imports of "@Module()" in "${modulePath}"`,
@@ -193,7 +200,7 @@ function wireApplication(
     mainSource,
     mainContent,
     createCall,
-    moduleImport,
+    root.declaration,
     report,
     mainPath,
   );
@@ -225,19 +232,26 @@ function findNestFactoryCreateCalls(source: SourceFile): CallExpression[] {
   return found;
 }
 
-function findImportOf(
-  source: SourceFile,
-  identifier: string,
-): ImportDeclaration | undefined {
-  return source.program.body.find(
-    (statement): statement is ImportDeclaration =>
-      statement.type === 'ImportDeclaration' &&
-      statement.specifiers.some(
-        (specifier) =>
-          specifier.type !== 'ImportNamespaceSpecifier' &&
-          specifier.local.name === identifier,
-      ),
-  );
+function findImportOf(source: SourceFile, local: string) {
+  for (const declaration of source.program.body) {
+    if (
+      declaration.type !== 'ImportDeclaration' ||
+      declaration.importKind === 'type'
+    ) {
+      continue;
+    }
+    const spec = declaration.specifiers.find((s) => s.local.name === local);
+    if (spec?.type === 'ImportDefaultSpecifier') {
+      return { declaration, name: 'default' };
+    }
+    if (spec?.type === 'ImportSpecifier' && spec.importKind !== 'type') {
+      const { imported } = spec;
+      return {
+        declaration,
+        name: imported.type === 'Identifier' ? imported.name : imported.value,
+      };
+    }
+  }
 }
 
 function resolveModulePath(
@@ -262,29 +276,83 @@ function getServiceId(tree: Tree): string {
     : 'app';
 }
 
+/** Only wire a directly exported root class with unambiguous Nest metadata. */
+function rootMetadata(source: SourceFile, name: string) {
+  for (const statement of source.program.body) {
+    if (
+      (statement.type !== 'ExportNamedDeclaration' &&
+        statement.type !== 'ExportDefaultDeclaration') ||
+      statement.declaration?.type !== 'ClassDeclaration'
+    ) {
+      continue;
+    }
+    const cls = statement.declaration;
+    const exported =
+      statement.type === 'ExportDefaultDeclaration' ? 'default' : cls.id?.name;
+    if (exported !== name) {
+      continue;
+    }
+    // Another decorator could replace the module's imports.
+    let metadata: ObjectExpression | undefined;
+    for (const { expression: call } of cls.decorators ?? []) {
+      if (call.type !== 'CallExpression' || call.callee.type !== 'Identifier') {
+        return;
+      }
+      const binding = findImportOf(source, call.callee.name);
+      if (binding?.declaration.source.value !== '@nestjs/common') {
+        return;
+      }
+      if (binding.name === 'Global') {
+        continue;
+      }
+      if (
+        metadata ||
+        binding.name !== 'Module' ||
+        call.callee.name !== 'Module' ||
+        call.arguments[0]?.type !== 'ObjectExpression'
+      ) {
+        return;
+      }
+      metadata = call.arguments[0];
+    }
+    return metadata;
+  }
+}
+
 function wireRootModule(
   path: string,
   content: string,
   serviceId: string,
+  name: string,
 ): string | undefined {
   const source = parseSource(path, content);
-  const imports = source.program.body.filter(
+  const metadata = rootMetadata(source, name);
+  if (!metadata) {
+    return;
+  }
+  const [property, duplicate] = metadata.properties.filter(
+    (p) => getPropertyName(p) === 'imports',
+  );
+  // A spread or computed key could supply or override imports.
+  if (
+    duplicate ||
+    property?.type === 'ObjectMethod' ||
+    metadata.properties.some(
+      (p) => !getPropertyName(p) && (!property || p.start! > property.start!),
+    )
+  ) {
+    return;
+  }
+  const lastImport = source.program.body.findLast(
     (statement) => statement.type === 'ImportDeclaration',
   );
-  const lastImport = imports[imports.length - 1];
-  const quote = lastImport ? quoteOf(lastImport.source, content) : "'";
+  if (!lastImport || lastImport.end! > metadata.start!) {
+    return;
+  }
+  const quote = quoteOf(lastImport.source, content);
   const declaration =
     `import { createObserveModule } from ${quote}${OBSERVE_PACKAGE}${quote};\n\n` +
     'export const { ObserveModule, ObserveInstrument } = createObserveModule();';
-  const withDeclaration = lastImport
-    ? applyEdits(content, [
-        {
-          start: lastImport.end!,
-          end: lastImport.end!,
-          text: `\n${declaration}`,
-        },
-      ])
-    : `${declaration}\n${content}`;
 
   const symbol =
     'ObserveModule.forRoot({\n' +
@@ -294,21 +362,30 @@ function wireRootModule(
     `      appSecret: process.env.OBSERVE_APP_SECRET ?? ${quote}YOUR_APP_SECRET${quote},\n` +
     `      serviceId: ${quote}${serviceId}${quote},\n` +
     '    })';
-  // MetadataManager drops an element straight into an empty array
-  // (`imports: [Observe...]`); lay it out on its own lines instead.
-  const emptyImports = /imports:\s*\[\s*\]/;
-  if (emptyImports.test(withDeclaration)) {
-    return withDeclaration.replace(
-      emptyImports,
-      `imports: [\n    ${symbol},\n  ]`,
-    );
+  // MetadataManager edits the first @Module. Reject edits outside the root.
+  const updated = new MetadataManager(content, path).insert('imports', symbol);
+  if (
+    !updated ||
+    updated === content ||
+    !updated.startsWith(content.slice(0, metadata.start!)) ||
+    !updated.endsWith(content.slice(metadata.end!))
+  ) {
+    return;
   }
-  const updated = new MetadataManager(withDeclaration, path).insert(
-    'imports',
-    symbol,
-  );
-  // Left as they are, the imports are not an array: a variable, for example.
-  return updated === withDeclaration ? undefined : updated;
+  const position = lastImport.end!;
+  const edit = { start: position, end: position, text: `\n${declaration}` };
+  // Lay out a plain empty array on its own lines, preserving any comments.
+  if (
+    property?.type === 'ObjectProperty' &&
+    /^\[\s*\]$/.test(getText(property.value, content))
+  ) {
+    const { start, end } = property.value;
+    return applyEdits(content, [
+      edit,
+      { start: start!, end: end!, text: `[\n    ${symbol},\n  ]` },
+    ]);
+  }
+  return applyEdits(updated, [edit]);
 }
 
 function wireMain(
