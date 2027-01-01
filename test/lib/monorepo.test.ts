@@ -550,6 +550,64 @@ describe('Monorepo workspace schematics', () => {
       ).not.toContain('admin');
     });
 
+    it.each([
+      ['rspack', 'node dist/apps/api/main'],
+      ['tsc', 'node dist/apps/api/apps/api/src/main'],
+    ])(
+      'should point at the default app from nest-cli.json with %s',
+      async (builder, expected) => {
+        let tree = await app();
+        tree = await addApp(tree, 'first');
+        tree.overwrite(
+          '/nest-cli.json',
+          tree
+            .readContent('/nest-cli.json')
+            .replaceAll('nestjs-schematics', 'api'),
+        );
+        patchCli(tree, (cli) => {
+          cli.compilerOptions.builder = builder;
+        });
+
+        tree = await addApp(tree, 'second');
+
+        expect(readJson(tree, '/package.json').scripts['start:prod']).toBe(
+          expected,
+        );
+      },
+    );
+
+    it('should leave start:prod alone if the default app folder needs quoting', async () => {
+      let tree = await app();
+      tree = await addApp(tree, 'first');
+      patchCli(tree, (cli) => {
+        cli.root = 'apps/api&worker';
+      });
+
+      tree = await addApp(tree, 'second');
+
+      expect(readJson(tree, '/package.json').scripts['start:prod']).toBe(
+        'node dist/apps/nestjs-schematics/main',
+      );
+    });
+
+    it('should point at a default app in the workspace folder', async () => {
+      let tree = await app();
+      tree = await addApp(tree, 'first');
+      patchCli(tree, (cli) => {
+        cli.root = '.';
+      });
+      tree.create('/tsconfig.app.json', '{}');
+
+      tree = await addApp(tree, 'second');
+
+      expect(readJson(tree, '/package.json').scripts['start:prod']).toBe(
+        'node dist/main',
+      );
+      expect(readJson(tree, '/tsconfig.json').references).toContainEqual({
+        path: './tsconfig.app.json',
+      });
+    });
+
     it('should leave a customised start:prod alone', async () => {
       let tree = await app();
       const custom = 'node --enable-source-maps dist/main.js';

@@ -401,7 +401,40 @@ describe('SubApp Factory', () => {
     const tsconfig = readJson(tree, '/tsconfig.json');
     expect(tsconfig['references']).toEqual([
       { path: './apps/existing-app/tsconfig.app.json' },
-      { path: './apps/nestjs-schematics/tsconfig.app.json' },
+      { path: './apps/new-app/tsconfig.app.json' },
+      { path: './tsconfig.spec.json' },
+    ]);
+  });
+
+  it('should reference the default app from nest-cli.json in an existing monorepo', async () => {
+    let tree: UnitTestTree = new UnitTestTree(new EmptyTree());
+    tree.create(
+      '/nest-cli.json',
+      JSON.stringify({
+        monorepo: true,
+        root: './apps/api',
+        projects: {},
+      }),
+    );
+    tree.create('/apps/api/tsconfig.app.json', '{}');
+    tree.create(
+      '/tsconfig.json',
+      JSON.stringify({
+        compilerOptions: {},
+        files: [],
+        references: [],
+      }),
+    );
+
+    tree = await runner.runSchematic(
+      'sub-app',
+      { name: 'new-app' } as SubAppOptions,
+      tree,
+    );
+
+    const tsconfig = readJson(tree, '/tsconfig.json');
+    expect(tsconfig['references']).toEqual([
+      { path: './apps/api/tsconfig.app.json' },
       { path: './apps/new-app/tsconfig.app.json' },
       { path: './tsconfig.spec.json' },
     ]);
