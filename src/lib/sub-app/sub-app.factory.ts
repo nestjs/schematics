@@ -190,6 +190,21 @@ function isMonorepo(host: Tree) {
   return !!optionsObj.monorepo;
 }
 
+type DefaultAppRootConfig = { monorepo?: unknown; root?: unknown };
+
+/**
+ * The folder of a monorepo's default app, which the CLI config names. It can
+ * differ from the name in package.json once either of them is renamed.
+ */
+function readDefaultAppRoot(host: Tree): Path | undefined {
+  const path = findNestCliConfigPath(host);
+  const config = path ? readJsonFile<DefaultAppRootConfig>(host, path) : null;
+  if (!config?.monorepo || typeof config.root !== 'string') {
+    return undefined;
+  }
+  return normalize(config.root);
+}
+
 function updateJsonFile<T>(
   host: Tree,
   path: string,
@@ -249,15 +264,19 @@ function updateTsConfig(
         }
 
         // Add reference for the workspace (original) app
+        const workspaceAppRoot =
+          readDefaultAppRoot(host) ?? join(projectRoot as Path, appName);
         const workspaceAppTsConfigPath = join(
-          projectRoot as Path,
-          appName,
+          workspaceAppRoot,
           'tsconfig.app.json',
         );
         const hasWorkspaceRef = tsconfig.references.some(
           (ref) => ref.path === `./${workspaceAppTsConfigPath}`,
         );
-        if (!hasWorkspaceRef) {
+        if (
+          !hasWorkspaceRef &&
+          (!isMonorepo(host) || host.exists(workspaceAppTsConfigPath))
+        ) {
           tsconfig.references.push({
             path: `./${workspaceAppTsConfigPath}`,
           });
@@ -487,10 +506,16 @@ function applyStartProdScript(
         // compiler mirrors the source tree under `rootDir` (the workspace
         // root) into the project's `outDir`, so the project path appears
         // twice: dist/apps/<app>/apps/<app>/src/main.
-        const projectRoot = `${defaultSourceRoot}/${defaultAppName}`;
-        scripts['start:prod'] = isBundler(builder)
-          ? `node dist/${projectRoot}/main`
-          : `node dist/${projectRoot}/${projectRoot}/src/main`;
+        const projectRoot =
+          readDefaultAppRoot(host) ??
+          join(defaultSourceRoot as Path, defaultAppName);
+        const entry = isBundler(builder)
+          ? join('dist' as Path, projectRoot, 'main')
+          : join('dist' as Path, projectRoot, projectRoot, 'src/main');
+        // Leave the script alone if the folder would need shell quoting.
+        if (/^[\w./-]+$/.test(entry)) {
+          scripts['start:prod'] = `node ${entry}`;
+        }
       },
     );
   };
