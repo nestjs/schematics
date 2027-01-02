@@ -55,3 +55,21 @@ export function readJsonFile<T = Record<string, any>>(
     return null;
   }
 }
+
+export interface NestCliProject {
+  type?: string;
+  root?: string;
+  sourceRoot?: string;
+}
+
+/**
+ * The projects listed in the Nest CLI config file: the libraries and, in a
+ * monorepo, the applications.
+ */
+export function readProjects(tree: Tree): NestCliProject[] {
+  const path = findNestCliConfigPath(tree);
+  const config = path
+    ? readJsonFile<{ projects?: Record<string, NestCliProject> }>(tree, path)
+    : null;
+  return Object.values(config?.projects ?? {});
+}

@@ -408,6 +408,108 @@ describe('Monorepo workspace schematics', () => {
     );
   });
 
+  describe('library aliases in the Jest e2e config', () => {
+    const mapperOf = (tree: UnitTestTree, configPath: string) =>
+      readJson(tree, configPath).moduleNameMapper;
+
+    const defaultAppConfig = '/apps/nestjs-schematics/test/jest-e2e.json';
+    const addedAppConfig = '/apps/admin/test/jest-e2e.json';
+    const shared = {
+      '^@app/shared(|/.*)$': '<rootDir>/../../../libs/shared/src/$1',
+    };
+
+    // The original app doesn't move under NODE_ENV=test, so its config is put
+    // where the conversion moves it.
+    const convert = (tree: UnitTestTree, name?: string) => {
+      tree.rename('/test/jest-e2e.json', defaultAppConfig);
+      return addApp(tree, name);
+    };
+
+    it('should add a library to the config of every app', async () => {
+      let tree = await app();
+      tree = await convert(tree);
+      tree = await addLibrary(tree);
+
+      expect(mapperOf(tree, defaultAppConfig)).toEqual(shared);
+      expect(mapperOf(tree, addedAppConfig)).toEqual(shared);
+    });
+
+    it('should keep the libraries when the project becomes a monorepo', async () => {
+      let tree = await app();
+      tree = await addLibrary(tree);
+      expect(mapperOf(tree, '/test/jest-e2e.json')).toEqual({
+        '^@app/shared(|/.*)$': '<rootDir>/../libs/shared/src/$1',
+      });
+      tree = await convert(tree);
+
+      expect(mapperOf(tree, defaultAppConfig)).toEqual(shared);
+      expect(mapperOf(tree, addedAppConfig)).toEqual(shared);
+    });
+
+    it('should add the existing libraries to an app added to a monorepo', async () => {
+      let tree = await app();
+      tree = await convert(tree, 'first');
+      tree = await addLibrary(tree, 'two');
+      tree = await addLibrary(tree, 'one');
+      tree = await addApp(tree);
+
+      expect(Object.entries(mapperOf(tree, addedAppConfig))).toEqual([
+        ['^@app/one(|/.*)$', '<rootDir>/../../../libs/one/src/$1'],
+        ['^@app/two(|/.*)$', '<rootDir>/../../../libs/two/src/$1'],
+      ]);
+    });
+
+    it('should keep a mapping written by hand when the test folder moves', async () => {
+      let tree = await app();
+      patchJson(tree, '/test/jest-e2e.json', (jest) => {
+        jest.moduleNameMapper = { '^src/(.*)$': '<rootDir>/../src/$1' };
+      });
+      tree = await addLibrary(tree);
+      tree = await convert(tree);
+
+      expect(mapperOf(tree, defaultAppConfig)).toEqual({
+        ...shared,
+        '^src/(.*)$': '<rootDir>/../src/$1',
+      });
+    });
+
+    it.each([
+      ['a path', '<rootDir>/mocks/shared'],
+      ['a list of paths', ['<rootDir>/mocks/shared', '<rootDir>/mocks']],
+    ])('should keep a library mapped by hand to %s', async (_, target) => {
+      const mock = { '^@app/shared(|/.*)$': target };
+      let tree = await app();
+      tree = await addLibrary(tree);
+      patchJson(tree, '/test/jest-e2e.json', (jest) => {
+        jest.moduleNameMapper = mock;
+      });
+      tree = await convert(tree);
+
+      expect(mapperOf(tree, defaultAppConfig)).toEqual(mock);
+      expect(mapperOf(tree, addedAppConfig)).toEqual(shared);
+    });
+
+    it('should not change the config of an app without libraries', async () => {
+      let tree = await app();
+      const original = tree.readContent('/test/jest-e2e.json');
+      tree = await convert(tree);
+
+      expect(tree.readContent(defaultAppConfig)).toEqual(original);
+      expect(mapperOf(tree, addedAppConfig)).toBeUndefined();
+    });
+
+    it('should not create a config in a workspace that tests with Vitest', async () => {
+      let tree = await app('esm');
+      tree = await addApp(tree);
+      tree = await addLibrary(tree);
+      tree = await addApp(tree, 'second');
+
+      expect(
+        tree.files.filter((file) => file.endsWith('jest-e2e.json')),
+      ).toEqual([]);
+    });
+  });
+
   describe('start:prod script', () => {
     it('should keep the flat entry for bundlers', async () => {
       let tree = await app();
