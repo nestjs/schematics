@@ -13,7 +13,7 @@ input Update<%= singular(classify(name)) %>Input {
 }
 
 type Query {
-  <%= lowercased(classify(name)) %>: [<%= singular(classify(name)) %>]!
+  <%= lowercased(findAllQuery(name)) %>: [<%= singular(classify(name)) %>]!
   <%= lowercased(singular(classify(name))) %>(id: Int!): <%= singular(classify(name)) %>
 }
 
